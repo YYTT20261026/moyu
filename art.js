@@ -944,32 +944,23 @@
     }
     return sprites;
   }
-  // A fisher at the lower-right bank, seen from above like the rest of the pond: a woven hat over a
-  // dark rain cape, a shoulder and two hands holding the rod. Drawn in parts so the fisher can lean
-  // back when a fish bites. Units match the other sprite helpers; the rod is drawn as a thin line.
-  function anglerSprites(ppu = 4) {
+  // Just the icon of a fisher seen from above: a big woven bamboo hat and the rod, with only a hint
+  // of shoulders under the brim. No face — the hat is the character, like a little tea-party figure.
+  function anglerSprites(ppu = 5) {
     const out = {};
     {
-      const c = canvas(26 * ppu, 30 * ppu), x = c.getContext('2d'); x.scale(ppu, ppu); x.translate(13, 15);
-      // Shadow-free body: blue-grey cape in broken planes, sleeves and a hint of seated knees.
-      const cape = x.createLinearGradient(-4, -8, 5, 9);
-      cape.addColorStop(0, '#4a5a52'); cape.addColorStop(.55, '#33463f'); cape.addColorStop(1, '#23352f');
-      x.fillStyle = cape;
-      x.beginPath(); x.moveTo(-3, -6); x.quadraticCurveTo(-7, 0, -6, 7); x.quadraticCurveTo(0, 11, 6, 8); x.quadraticCurveTo(8, 1, 4, -6); x.closePath(); x.fill();
-      x.strokeStyle = 'rgba(18,32,27,.55)'; x.lineWidth = .4;
-      x.beginPath(); x.moveTo(-2, -4); x.quadraticCurveTo(0, 3, -1, 8); x.moveTo(2.5, -4); x.quadraticCurveTo(3.5, 3, 3, 8); x.stroke();
-      // Straw hat: a wide ochre disc with concentric weave and a darker crown.
-      const hat = x.createRadialGradient(-1, -1, 1, 0, 0, 10);
-      hat.addColorStop(0, '#e0c184'); hat.addColorStop(.6, '#c7a469'); hat.addColorStop(1, '#927044');
-      x.fillStyle = hat; x.beginPath(); x.ellipse(0, -5, 9.4, 8.2, .12, 0, TAU); x.fill();
-      x.strokeStyle = 'rgba(94,66,34,.45)'; x.lineWidth = .3;
-      for (let i = 1; i <= 3; i++) { x.beginPath(); x.ellipse(0, -5, 9.4 - i * 2.1, 8.2 - i * 1.8, .12, 0, TAU); x.stroke(); }
-      x.fillStyle = '#8b6840'; x.beginPath(); x.ellipse(0, -5.6, 3.4, 2.9, .12, 0, TAU); x.fill();
-      x.fillStyle = 'rgba(255,238,198,.35)'; x.beginPath(); x.ellipse(-1.6, -7, 1.6, 1, -.2, 0, TAU); x.fill();
-      // Two hands: small warm ovals in front of the body, where the rod is held.
-      x.fillStyle = '#c99a72';
-      x.beginPath(); x.ellipse(3.4, 1.2, 1.5, 1.1, .5, 0, TAU); x.fill();
-      x.beginPath(); x.ellipse(5.2, 3.4, 1.4, 1, .5, 0, TAU); x.fill();
+      const c = canvas(30 * ppu, 30 * ppu), x = c.getContext('2d'); x.scale(ppu, ppu); x.translate(15, 15);
+      // A sliver of blue-grey clothing under the hat, just enough to read as someone sitting.
+      x.fillStyle = '#3c5147'; x.beginPath(); x.ellipse(0, 4.5, 6.2, 5.2, 0, 0, TAU); x.fill();
+      // Broad woven bamboo hat with a warm rim, concentric weave and a small dark crown.
+      const hat = x.createRadialGradient(-2, -2.5, 1, 0, -1, 12);
+      hat.addColorStop(0, '#f6e3b4'); hat.addColorStop(.6, '#dcbd7e'); hat.addColorStop(1, '#a07a45');
+      x.fillStyle = hat; x.beginPath(); x.ellipse(0, -1, 12, 10.8, -.08, 0, TAU); x.fill();
+      x.strokeStyle = 'rgba(110,78,40,.4)'; x.lineWidth = .35;
+      for (let i = 1; i <= 5; i++) { x.beginPath(); x.ellipse(0, -1, 12 - i * 2, 10.8 - i * 1.8, -.08, 0, TAU); x.stroke(); }
+      x.strokeStyle = 'rgba(255,246,214,.55)'; x.lineWidth = .3;
+      x.beginPath(); x.ellipse(-1.5, -3, 7, 5.2, -.08, Math.PI, TAU); x.stroke();
+      x.fillStyle = '#8f6a3d'; x.beginPath(); x.ellipse(0, -1.4, 3.2, 2.8, -.08, 0, TAU); x.fill();
       out.body = { canvas: c, ppu, px: .5, py: .5 };
     }
     {
