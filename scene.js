@@ -606,12 +606,19 @@
   // every so often it dips, the rod bends and a koi is hooked — a splash and a rising ripple mark the
   // catch, then the float settles again. Snow drives the fisher away; the rest of the weather is fine.
   const ANGLER_SEAT = [2120, 1055];
-  // The float is an easy cast into open water. The rod's length is measured once from the
-  // painter's original resting tip, never from the float, so it cannot telescope as the float moves.
+  // The float lands somewhere new on every cast, always on open water. The rod's length is measured
+  // once from the painter's original resting tip, never from the float, so it cannot telescope.
   const ANGLER_FLOAT = [1120, 660];
+  const ANGLER_CAST_BAND = { x: [780, 1320], y: [430, 810] };
   const ANGLER_ROD_TIP = [1650, 950];
   const ANGLER_NEAR = [1820, 1000];
   const ANGLER_RAISE = 1.05;
+  // A cast spot is acceptable only if it is open water in all four seasons; build the habitats once
+  // per cast rather than every frame.
+  function anglerHabitats(R, scene) {
+    return ['spring', 'summer', 'autumn', 'winter'].map(s =>
+      new PondHabitat(scene.w, scene.h, (x, y) => R.imageToScreen(x, y), POND_MAPS[s]));
+  }
   class Angler {
     constructor(rnd) {
       Object.assign(this, { rnd, state: 'quiet', timer: 6 + rnd() * 8, alpha: 0, t: 0,
@@ -620,21 +627,34 @@
         fishX: 0, fishY: 0, fishLift: 0, fishHeading: 0, fishWiggle: 0, fishVisible: false,
         fishThrash: 0, thrashPhase: rnd() * TAU,
         floatX: 0, floatY: 0, floatA: 1, floatLift: 0, lineA: 1, lineMode: 'float',
-        rodAngle: 0, hatAngle: 0, events: 0,
+        floatDesign: ANGLER_FLOAT.slice(), habs: null,
+        rodAngle: 0, hatAngle: 0, events: 0, bite: false,
         hookSpine: new Float32Array((BODY.segments + 1) * 2) });
     }
     begin(state, timer) {
       this.state = state; this.t = 0; this.timer = timer; this.events = 0;
     }
+    // Pick a fresh landing spot on every cast: random within the band, but only where the water
+    // polygon says it is open water in every season, so the float can never end up on the bank.
+    pickFloat(R, scene) {
+      const habs = this.habs || (this.habs = anglerHabitats(R, scene));
+      const { x: bx, y: by } = ANGLER_CAST_BAND;
+      for (let i = 0; i < 80; i++) {
+        const x = bx[0] + this.rnd() * (bx[1] - bx[0]), y = by[0] + this.rnd() * (by[1] - by[0]);
+        const [sx, sy] = R.imageToScreen(x, y);
+        if (habs.every(h => h.contains(sx, sy, 26 * scene.scale))) { this.floatDesign = [x, y]; return; }
+      }
+      this.floatDesign = ANGLER_FLOAT.slice();
+    }
+    // Only koi that have swum near the float on their own can take interest. The closer ones are
+    // favoured; a fish that was just released is left alone so the same koi is not hooked twice.
     select(scene) {
       const fish = scene.sim.fish, fx = this.fx, fy = this.fy;
-      const visible = fish.filter(f => f.x * scene.w > 20 && f.x * scene.w < scene.w - 20
-        && f.y * scene.h > 20 && f.y * scene.h < scene.h - 20);
-      let pool = visible.filter(f => f !== this.lastCaught && Math.hypot(f.x * scene.w - fx, f.y * scene.h - fy) < 650 * scene.scale);
-      if (!pool.length) pool = visible.filter(f => f !== this.lastCaught);
-      if (!pool.length) pool = fish.filter(f => f !== this.lastCaught);
-      if (!pool.length) pool = fish;
-      const caught = pool[Math.floor(this.rnd() * pool.length)];
+      const near = fish.filter(f => f !== this.lastCaught
+        && Math.hypot(f.x * scene.w - fx, f.y * scene.h - fy) < 300 * scene.scale);
+      if (!near.length) return false;
+      near.sort((a, b) => Math.hypot(a.x * scene.w - fx, a.y * scene.h - fy) - Math.hypot(b.x * scene.w - fx, b.y * scene.h - fy));
+      const caught = near[Math.floor(this.rnd() * Math.min(near.length, 4))];
       if (!caught) return false;
       this.caught = caught; this.caughtCell = fish.indexOf(caught);
       this.caughtFrom = {
@@ -662,8 +682,8 @@
       const out = settings.angler !== false && settings.weather !== 'snow';
       this.alpha = Math.min(1, Math.max(0, this.alpha + dt * (out ? .8 : -1.2)));
       [this.x, this.y] = R.imageToScreen(...ANGLER_SEAT);
-      [this.fx, this.fy] = R.imageToScreen(...ANGLER_FLOAT);
-      const hold = R.imageToScreen(...ANGLER_NEAR), castFrom = hold, scale = scene.scale;
+      [this.fx, this.fy] = R.imageToScreen(...this.floatDesign);
+      const hold = R.imageToScreen(...ANGLER_NEAR), scale = scene.scale;
       const base = Math.atan2(this.fy - this.y, this.fx - this.x), raised = base + ANGLER_RAISE;
       this.hatAngle = base;
       this.bob += dt * 1.3;
@@ -689,37 +709,76 @@
           this.timer -= dt;
           if (this.timer <= 0) {
             if (this.select(scene)) {
+              // Not every interested koi actually takes the bait; most only nose it and leave.
+              this.bite = this.rnd() < .45;
               const from = [this.caughtFrom.x * scene.w, this.caughtFrom.y * scene.h], endX = this.fx - 38 * scale, endY = this.fy + 14 * scale;
               const d = Math.hypot(from[0] - endX, from[1] - endY);
               this.begin('approach', clamp(d / (90 * scale), 1.2, 2.6));
-            } else this.timer = 6 + this.rnd() * 8;
+            } else this.timer = 5 + this.rnd() * 7;
           }
           break;
         case 'approach': {
           const q = smoothstep(0, 1, clamp(this.t / this.timer, 0, 1)), from = [this.caughtFrom.x * scene.w, this.caughtFrom.y * scene.h];
           const endX = this.fx - 38 * scale, endY = this.fy + 14 * scale;
           this.fishX = from[0] + (endX - from[0]) * q; this.fishY = from[1] + (endY - from[1]) * q;
-          this.fishHeading = Math.atan2(endY - from[1], endX - from[0]); this.fishVisible = true;
+          this.fishHeading = Math.atan2(endY - from[1], endX - from[0]) + Math.sin(this.t * 7) * .06;
+          this.fishWiggle = Math.sin(this.t * 7) * .04; this.fishThrash = .16; this.fishVisible = true;
           if (this.t >= this.timer) this.begin('nibble', 3.2);
           break;
         }
         case 'nibble': {
-          const u = this.t, centers = [.4, 1.5, 2.6];
-          let pulse = 0;
-          for (const c of centers) pulse = Math.max(pulse, Math.exp(-Math.pow((u - c) / .14, 2)));
+          // Three deliberate probes: glide in along a fixed axis, tap the float, flinch back,
+          // then hover. Keeping the approach on one line (instead of orbiting the float) makes
+          // the hesitation read as a fish testing the bait rather than circling it.
+          const CYCLE = 1.02, PROBES = 3;
+          const phase = this.t / CYCLE, probe = Math.min(Math.floor(phase), PROBES - 1);
+          const local = Math.min(phase - probe, 1);
+          const toward = smoothstep(0, .40, local) * (1 - smoothstep(.54, .76, local));
+          const pulse = Math.exp(-Math.pow((local - .47) / .085, 2));
+          const baseFloatY = this.fy + Math.sin(this.bob) * 1.4 * scale;
+          // Resting spot matches the fight phase entry (-40,+20); the peck brings the snout
+          // within ~14px of the float, which is where the dip and splash actually happen.
+          const ax = Math.cos(Math.PI - .46), ay = Math.sin(Math.PI - .46);
+          const restDist = 44.7 * scale;
+          const dist = restDist + (14 * scale - restDist) * toward - pulse * 3 * scale;
+          const sway = Math.sin(this.t * 6.2) * 2.6 * scale * (1 - pulse * .7);
+          this.fishX = this.fx + ax * dist - ay * sway;
+          this.fishY = baseFloatY + ay * dist + ax * sway;
           this.dip = pulse;
-          this.fishX = this.fx - 38 * scale + Math.sin(u * 3.2) * 26 * scale - pulse * 9 * scale;
-          this.fishY = this.fy + 14 * scale + Math.cos(u * 3.2) * 12 * scale + pulse * 15 * scale;
-          this.floatX = this.fx - pulse * 5 * scale;
-          this.floatY = this.fy + Math.sin(this.bob) * 1.4 * scale + pulse * 11 * scale;
-          this.fishHeading = Math.atan2(this.floatY - this.fishY, this.floatX - this.fishX) + Math.sin(u * 5) * .18;
-          this.rodAngle = base + pulse * .08; this.fishVisible = true;
-          if (this.events < centers.length && u > centers[this.events]) {
-            scene.drop(this.fishX, this.fishY, 8 * scale, .35); this.events++;
+          this.floatX = this.fx - pulse * 3 * scale;
+          this.floatY = baseFloatY + pulse * 12 * scale;
+          this.fishHeading = -.46 + Math.sin(this.t * 5.5) * .05 - pulse * .1;
+          this.fishWiggle = Math.sin(this.t * 6.5) * (.025 + .035 * toward) + pulse * .05;
+          this.fishThrash = .12 + .1 * toward + pulse * .06;
+          this.rodAngle = base + pulse * .05; this.fishVisible = true;
+          if (this.events < PROBES && phase > probe + .47) {
+            scene.drop(this.fishX, this.fishY, 8 * scale, .35);
+            this.burst(scene, 3, .45, this.floatX, this.floatY); this.events++;
           }
           if (this.t >= this.timer) {
-            this.begin('fight', 2.2); scene.drop(this.fishX, this.fishY, 13 * scale, .75);
-            this.burst(scene, 8, 1, this.fishX, this.fishY);
+            if (this.bite) {
+              this.begin('fight', 2.2); scene.drop(this.fishX, this.fishY, 13 * scale, .75);
+              this.burst(scene, 8, 1, this.fishX, this.fishY);
+            } else {
+              // Only sniffed the bait: swim off, keep the float calm, try another koi later.
+              this.begin('giveUp', 1.6);
+            }
+          }
+          break;
+        }
+        case 'giveUp': {
+          const q = clamp(this.t / this.timer, 0, 1), e = smoothstep(0, 1, q);
+          const from = [this.fishX, this.fishY];
+          const to = this.caughtFrom ? [this.caughtFrom.x * scene.w, this.caughtFrom.y * scene.h] : from;
+          this.fishX = from[0] + (to[0] - from[0]) * e; this.fishY = from[1] + (to[1] - from[1]) * e;
+          this.fishHeading = Math.atan2(to[1] - from[1], to[0] - from[0]) + Math.sin(this.t * 7) * .08;
+          this.fishWiggle = Math.sin(this.t * 9) * .05; this.fishThrash = .16; this.fishVisible = true;
+          this.floatX = this.fx; this.floatY = this.fy + Math.sin(this.bob) * 1.4 * scale;
+          this.rodAngle = base + Math.sin(this.bob * .7) * .008;
+          if (this.t >= this.timer) {
+            const left = this.caught;
+            this.restore(); this.lastCaught = left; this.caught = null; this.caughtCell = -1; this.caughtFrom = null;
+            this.fishVisible = false; this.begin('quiet', 4 + this.rnd() * 7);
           }
           break;
         }
@@ -774,16 +833,28 @@
           break;
         }
         case 'release': {
-          const q = clamp(this.t / this.timer, 0, 1), e = smoothstep(0, 1, q);
+          const q = clamp(this.t / this.timer, 0, 1);
           const to = this.caughtFrom ? [this.caughtFrom.x * scene.w, this.caughtFrom.y * scene.h] : hold;
-          this.fishX = hold[0] + (to[0] - hold[0]) * e; this.fishY = hold[1] + (to[1] - hold[1]) * e;
-          this.fishHeading = Math.atan2(to[1] - hold[1], to[0] - hold[0]); this.fishVisible = true;
+          // Swim out of the rocky corner first: a detour via open water near the float, then on to
+          // the koi's original spot. A quadratic Bézier bends the path clear of the lower-right
+          // boulders so the fish never cuts through the stone.
+          const wp = [this.fx - 30 * scale, this.fy + 40 * scale];
+          const e = smoothstep(0, 1, q), u = 1 - e;
+          this.fishX = u * u * hold[0] + 2 * u * e * wp[0] + e * e * to[0];
+          this.fishY = u * u * hold[1] + 2 * u * e * wp[1] + e * e * to[1];
+          const next = q < .82 ? wp : to;
+          this.fishHeading = Math.atan2(next[1] - this.fishY, next[0] - this.fishX) + Math.sin(this.t * 6) * .07;
+          this.fishWiggle = Math.sin(this.t * 8) * .05 * (1 - q * .4);
+          this.fishThrash = .14 + .06 * Math.sin(Math.PI * q);
+          this.fishVisible = true;
           this.floatA = 0; this.lineA = 0;
           this.rodAngle = base + .35 + (base - (base + .35)) * smoothstep(0, 1, q);
           if (this.t >= this.timer) {
             const released = this.caught;
             this.restore(); this.lastCaught = released; this.caught = null; this.caughtCell = -1; this.caughtFrom = null;
-            this.fishVisible = false; this.begin('cast', 1.3);
+            this.fishVisible = false;
+            this.pickFloat(R, scene); // a fresh spot for the next cast
+            this.begin('cast', 1.3);
           }
           break;
         }
@@ -791,8 +862,8 @@
           const q = clamp(this.t / this.timer, 0, 1);
           if (this.t < .4) this.rodAngle = base + (raised - base) * smoothstep(0, 1, this.t / .4);
           else this.rodAngle = raised + (base - raised) * smoothstep(0, 1, (this.t - .4) / (this.timer - .4));
-          this.floatX = castFrom[0] + (this.fx - castFrom[0]) * smoothstep(0, 1, q);
-          this.floatY = castFrom[1] + (this.fy - castFrom[1]) * smoothstep(0, 1, q);
+          this.floatX = hold[0] + (this.fx - hold[0]) * smoothstep(0, 1, q);
+          this.floatY = hold[1] + (this.fy - hold[1]) * smoothstep(0, 1, q);
           this.floatLift = Math.sin(Math.PI * q) * 45 * scale; this.floatA = smoothstep(0, .18, q);
           if (q > .98 && !this.events) { scene.drop(this.fx, this.fy, 10 * scale, .55); this.events = 1; }
           if (this.t >= this.timer) this.begin('quiet', 14 + this.rnd() * 22);
