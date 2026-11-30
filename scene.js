@@ -601,6 +601,83 @@
     loner: ['……', '嗯', '别跟着我'],
     tame: ['一起游吧', '你今天气色不错', '再待一会儿']
   };
+  // A fisher on the lower-right bank. Traced in painting coordinates so the spot survives cropping
+  // and the phone's quarter turn. The float rides on the pond at a spot that is water in all seasons;
+  // every so often it dips, the rod bends and a koi is hooked — a splash and a rising ripple mark the
+  // catch, then the float settles again. Snow drives the fisher away; the rest of the weather is fine.
+  const ANGLER_SEAT = [2120, 1055];
+  const ANGLER_FLOAT = [1650, 950];
+  class Angler {
+    constructor(rnd) {
+      Object.assign(this, { rnd, state: 'quiet', timer: 7 + rnd() * 8, alpha: 0, t: 0,
+        bend: 0, dip: 0, bob: rnd() * TAU, hook: 0, x: 0, y: 0, fx: 0, fy: 0 });
+    }
+    update(dt, R, scene, settings) {
+      const out = settings.angler !== false && settings.weather !== 'snow';
+      this.alpha = Math.min(1, Math.max(0, this.alpha + dt * (out ? .8 : -1.2) * (out ? 1 : 1)));
+      [this.x, this.y] = R.imageToScreen(...ANGLER_SEAT);
+      [this.fx, this.fy] = R.imageToScreen(...ANGLER_FLOAT);
+      this.bob += dt * 1.3;
+      this.t += dt;
+      if (!out || this.alpha <= 0) { this.state = 'quiet'; return; }
+      switch (this.state) {
+        case 'quiet':
+          this.timer -= dt;
+          this.bend += (0 - this.bend) * Math.min(1, dt * 5);
+          this.dip += (0 - this.dip) * Math.min(1, dt * 4);
+          if (this.timer <= 0) { this.state = 'bite'; this.t = 0; this.timer = .5 + this.rnd() * .4; }
+          break;
+        case 'bite':
+          // The float jerks under and the rod tip bends down; the hooked fish pulls for a moment.
+          this.dip = Math.min(1, this.t / .18);
+          this.bend = Math.min(1, this.t / .28);
+          if (this.t > .2 && !this.hook) { this.hook = 1; scene.drop(this.fx, this.fy, 13 * scene.scale, .75); }
+          if (this.t > this.timer) { this.state = 'reel'; this.t = 0; this.timer = .8; }
+          break;
+        case 'reel':
+          // The fish breaks the surface and throws a spray; the rod snaps straight again.
+          this.bend = Math.max(0, 1 - this.t / .25);
+          this.dip = Math.max(0, 1 - this.t / .3);
+          if (this.t > .26 && !this.splash) { this.splash = 1; scene.drop(this.fx, this.fy, 9 * scene.scale, .5);
+            if (scene.splashes.length < 200) for (let i = 0; i < 9; i++) {
+              const a = this.rnd() * TAU, v = (36 + this.rnd() * 60) * scene.scale;
+              scene.splashes.push({ x: this.fx, y: this.fy, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+                s: scene.scale * (.7 + this.rnd() * .7), age: 0, life: .22 + this.rnd() * .2, ring: false });
+            }
+          }
+          if (this.t > this.timer) { this.state = 'quiet'; this.t = 0; this.hook = 0; this.splash = 0; this.timer = 14 + this.rnd() * 22; }
+          break;
+      }
+    }
+    draw(R, scale, look) {
+      const A = this.alpha;
+      if (A <= .01) return;
+      const S = R.sprites, lit = [look.bright * look.tint[0] * A, look.bright * look.tint[1] * A, look.bright * look.tint[2] * A, A];
+      const s = scale * 2.6;
+      // The rod butt sits in the fisher's hands; the tip reaches the float. Angle follows the line
+      // from seat to float and bends down with the bite, so the whole rig reads as one connected thing.
+      const dx = this.fx - this.x, dy = this.fy - this.y, reach = Math.hypot(dx, dy);
+      const a = Math.atan2(dy, dx) + this.bend * .12;
+      R.sprite('surface', S.angler_body, this.x, this.y, a, s, s, lit);
+      if (S.angler_rod) {
+        const rs = reach * 1.02 / (116 * S.angler_rod.ppu);
+        R.sprite('surface', S.angler_rod, this.x + Math.cos(a) * 3 * scale, this.y + Math.sin(a) * 3 * scale, a, rs, rs * 2.8, lit);
+      }
+      // A fine line from the rod tip to the float.
+      const tx = this.x + Math.cos(a) * reach * .96, ty = this.y + Math.sin(a) * reach * .96;
+      const line = S.streak;
+      if (line) {
+        const lx = (tx + this.fx) / 2, ly = (ty + this.fy) / 2, ll = Math.hypot(this.fx - tx, this.fy - ty) / (line.canvas.width / line.ppu);
+        R.sprite('surface', line, lx, ly, Math.atan2(this.fy - ty, this.fx - tx), ll, scale * .16, [.92, .9, .78, A * .55]);
+      }
+      if (S.angler_float) {
+        const bob = Math.sin(this.bob) * 1.4 * scale, sy = this.fy + bob + this.dip * 6 * scale;
+        R.sprite('surface', S.angler_float, this.fx, sy, 0, scale * 1.6, scale * (1.6 - this.dip * .5), [1.08, 1.04, .98, A]);
+        if (this.dip > .1) R.sprite('shadow', S.dot, this.fx, this.fy, 0, 8 * scale, 5 * scale, [0, 0, 0, .3 * this.dip]);
+      }
+    }
+  }
+
   class PondScene {
     constructor(R, sim, rnd = Math.random) {
       this.R = R; this.sim = sim; this.rnd = rnd; this.time = 0; this.w = 1; this.h = 1; this.scale = 1;
@@ -611,6 +688,7 @@
       this.crabs = [0, 1, 0].map(v => new Crab(v, rnd)); this.crabHomes = []; this.crabTaken = [];
       // Their own seeded stream keeps frog wandering from changing the pond's other random events.
       this.frogs = [0, 1, 0, 1].map((v, i) => new Frog(v, randomSeed(5071 + i * 977)));
+      this.angler = new Angler(randomSeed(9137));
       this.frogHomes = []; this.frogHomeDefs = []; this.frogSpots = []; this.frogCount = 0; this.activeFrogs = [];
       this.petals = []; this.flies = []; this.lures = []; this.rain = []; this.snow = []; this.splashes = []; this.motes = []; this.wakes = new Map();
       this.lotusPlants = []; this.plantRipples = []; this.waterRipples = [];
@@ -1093,6 +1171,7 @@
       }
       // Frogs only come out in spring and summer, croaking more often after dark.
       for (const f of this.activeFrogs) f.update(dt, this, settings);
+      this.angler.update(dt, this.R, this, settings);
       if (this.butterflyWeather(settings)) for (const b of this.activeButterflies) b.update(dt, w, h, scale, this.spots, this.time);
       if (this.dragonflyWeather(settings)) for (const d of this.activeDragonflies) d.update(dt, w, h, scale, this, this.buds.length ? this.buds : this.spots, this.time);
       // Fireflies belong to dry summer nights, never winter or falling snow.
@@ -1441,6 +1520,7 @@
       }
       for (const c of this.crabs) c.draw(R, scale, look);
       for (const f of this.activeFrogs) f.draw(R, scale, look);
+      this.angler.draw(R, scale, look);
       // A summoned firefly light: a warm pool on the water with a soft halo above it.
       for (const l of this.lures) {
         const g = this.lureGlow(l);
