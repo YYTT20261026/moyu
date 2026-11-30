@@ -1,7 +1,7 @@
 // Everything alive in the pond besides the simulation: koi drawing, turtles, frogs, butterflies, petals, weather.
 (function (root) {
   'use strict';
-  const { PALETTES, fishPalette, BODY, POND_MAPS, PondHabitat, clamp, wrap, fishPose, randomSeed } = root.PondCore;
+  const { PALETTES, fishPalette, BODY, POND_MAPS, PondHabitat, clamp, wrap, fishPose, updateSpine, randomSeed } = root.PondCore;
   const { halfWidth, girthOf } = root.PondArt;
   const TAU = Math.PI * 2;
   // The moon takes this long to clear the bank at either end of the night, so it appears and
@@ -685,14 +685,20 @@
     settle(scene) {
       const f = this.caught;
       if (!f) return;
-      f.x = clamp(this.fishX / scene.w, .01, .99);
-      f.y = clamp(this.fishY / scene.h, .01, .99);
-      // Face into the pond, away from the bank, so the habitat's boundary force helps rather than
-      // fights the swim. Otherwise a fish released beside the shore just stalls against the edge.
+      // The override draws the koi with its snout at fishX/fishY, but the sim centres the body and
+      // puts the nose BODY.nose ahead along angle. Offset the centre back so the rebuilt spine
+      // lands its snout exactly where the last override frame had it — otherwise it jumps forward.
       f.angle = this.fishHeading;
+      const nose = BODY.nose * f.size * scene.sim.scale;
+      f.x = clamp((this.fishX - Math.cos(f.angle) * nose) / scene.w, .01, .99);
+      f.y = clamp((this.fishY - Math.sin(f.angle) * nose) / scene.h, .01, .99);
       f.v = .65 * (f.cruise || .4); f.thrust = .3; f.turn = 0;
       f.goal = null; f.goalTime = 0; f.flee = 0; f.fleeAngle = 0; f.rest = 0;
       f.depthGoal = .28 + this.rnd() * .3; f.depth = f.depthGoal;
+      // Rebuild the body chain at the new centre right now. The sim updates the spine before the
+      // angler settles the fish, so without this the very next draw uses the old hooked spine with
+      // the new centre and the koi visibly flickers for a frame before the next step fixes it.
+      updateSpine(f, f.size * scene.sim.scale, scene.w, scene.h);
     }
     update(dt, R, scene, settings) {
       const out = settings.angler !== false && settings.weather !== 'snow';
@@ -793,7 +799,9 @@
           const dist = 46 * scale;
           this.fishX = from[0] + dx / d * dist * e; this.fishY = from[1] + dy / d * dist * e;
           this.fishHeading = Math.atan2(dy, dx) + Math.sin(this.t * 6) * .07;
-          this.fishWiggle = Math.sin(this.t * 8) * .05; this.fishThrash = .16; this.fishVisible = true;
+          // Ease the hooked-koi distortion to zero so the hand-off to the plain swim draw is seamless.
+          const fade = 1 - smoothstep(.6, 1, q);
+          this.fishWiggle = Math.sin(this.t * 8) * .05 * fade; this.fishThrash = .16 * fade; this.fishVisible = true;
           this.floatX = this.fx; this.floatY = this.fy + Math.sin(this.bob) * 1.4 * scale;
           this.rodAngle = base + Math.sin(this.bob * .7) * .008;
           if (this.t >= this.timer) {
@@ -865,8 +873,9 @@
           const bx = hold[0] + (away[0] - hold[0]) * e, by = hold[1] + (away[1] - hold[1]) * e;
           this.fishX = bx; this.fishY = by;
           this.fishHeading = Math.atan2(away[1] - hold[1], away[0] - hold[0]) + Math.sin(this.t * 7) * .1;
-          this.fishWiggle = Math.sin(this.t * 10) * .07 * (1 - q * .4);
-          this.fishThrash = .22 * (1 - q * .5);
+          const fade = 1 - smoothstep(.55, 1, q);
+          this.fishWiggle = Math.sin(this.t * 10) * .07 * fade;
+          this.fishThrash = .22 * fade;
           this.fishVisible = true;
           this.floatA = 0; this.lineA = 0;
           this.rodAngle = base + .35 + (base - (base + .35)) * smoothstep(0, 1, q);
