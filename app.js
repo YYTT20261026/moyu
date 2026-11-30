@@ -656,13 +656,14 @@ card?.addEventListener('pointerdown',e=>{
   if(e.button!==0||panelMode||zen||document.querySelector('dialog[open]'))return;
   const b=card.getBoundingClientRect();
   cardDrag={id:e.pointerId,x:e.clientX,y:e.clientY,right:innerWidth-b.right,top:b.top,moved:false};
-  try{card.setPointerCapture(e.pointerId);}catch{}
+  // Do not capture here: capturing on pointerdown retargets the ensuing click to the card, so the
+  // card's buttons would stop working. Capture only once a real drag starts (see pointermove).
 });
 card?.addEventListener('pointermove',e=>{
   if(!cardDrag||e.pointerId!==cardDrag.id)return;
   const dx=e.clientX-cardDrag.x,dy=e.clientY-cardDrag.y;
   if(!cardDrag.moved&&Math.hypot(dx,dy)<7)return;
-  if(!cardDrag.moved){cardDrag.moved=true;card.classList.add('dragging');tellHostDrag(true);}
+  if(!cardDrag.moved){cardDrag.moved=true;card.classList.add('dragging');tellHostDrag(true);try{card.setPointerCapture(e.pointerId);}catch{}}
   const w=Math.max(card.offsetWidth||280,Number.parseFloat(getComputedStyle(pondRoot).getPropertyValue('--card-w'))||280);
   const h=Math.max(card.offsetHeight||320,180);
   pondRoot.style.setProperty('--card-right',`${Math.round(clamp(cardDrag.right-dx,0,Math.max(0,innerWidth-w-4)))}px`);
