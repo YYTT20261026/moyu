@@ -618,6 +618,7 @@
         bend: 0, dip: 0, bob: rnd() * TAU, x: 0, y: 0, fx: 0, fy: 0,
         caught: null, lastCaught: null, caughtCell: -1, caughtFrom: null,
         fishX: 0, fishY: 0, fishLift: 0, fishHeading: 0, fishWiggle: 0, fishVisible: false,
+        fishThrash: 0, thrashPhase: rnd() * TAU,
         floatX: 0, floatY: 0, floatA: 1, floatLift: 0, lineA: 1, lineMode: 'float',
         rodAngle: 0, hatAngle: 0, events: 0,
         hookSpine: new Float32Array((BODY.segments + 1) * 2) });
@@ -680,7 +681,7 @@
       this.t += dt;
       // Reset per-frame presentation; each phase below fills in only what it needs.
       this.lineMode = 'float'; this.lineA = 1; this.floatA = 1; this.floatLift = 0;
-      this.fishVisible = false; this.fishLift = 0; this.fishWiggle = 0; this.dip = 0;
+      this.fishVisible = false; this.fishLift = 0; this.fishWiggle = 0; this.fishThrash = 0; this.dip = 0;
       this.floatX = this.fx; this.floatY = this.fy + Math.sin(this.bob) * 1.4 * scale;
       this.rodAngle = base + Math.sin(this.bob * .7) * .008;
       switch (this.state) {
@@ -728,8 +729,9 @@
           this.fishY = this.fy + 20 * scale + Math.sin(q * Math.PI * 3) * 20 * scale;
           this.floatX = this.fishX + 12 * scale; this.floatY = this.fishY - 9 * scale;
           this.dip = .7 + .25 * Math.abs(wave);
-          this.fishHeading = Math.atan2(Math.cos(q * Math.PI * 3) * 20, -Math.cos(q * Math.PI * 2) * 65);
-          this.fishWiggle = Math.sin(this.t * 13) * .1; this.fishVisible = true;
+          this.fishHeading = Math.atan2(Math.cos(q * Math.PI * 3) * 20, -Math.cos(q * Math.PI * 2) * 65) + Math.sin(this.t * 13.5) * .13;
+          this.fishWiggle = Math.sin(this.t * 22) * .26 + Math.sin(this.t * 37) * .055;
+          this.fishThrash = .88 + .12 * Math.abs(wave); this.fishVisible = true;
           this.rodAngle = base + .1 + wave * .08;
           const marks = [.3, .68];
           if (this.events < marks.length && q > marks[this.events]) {
@@ -744,8 +746,9 @@
           const fromX = this.fx - 40 * scale, fromY = this.fy + 20 * scale;
           this.fishX = fromX + (hold[0] - fromX) * e; this.fishY = fromY + (hold[1] - fromY) * e;
           this.fishLift = Math.sin(Math.PI * q) * 70 * scale + smoothstep(.7, 1, q) * 25 * scale;
-          this.fishHeading = Math.atan2(hold[1] - fromY, hold[0] - fromX) + Math.sin(this.t * 9) * .12;
-          this.fishWiggle = Math.sin(this.t * 12) * .13; this.fishVisible = true;
+          this.fishHeading = Math.atan2(hold[1] - fromY, hold[0] - fromX) + Math.sin(this.t * 11) * .16;
+          this.fishWiggle = Math.sin(this.t * 24) * .34 + Math.sin(this.t * 41) * .06;
+          this.fishThrash = .82 + .18 * Math.sin(Math.PI * q); this.fishVisible = true;
           this.floatA = 1 - smoothstep(0, 1, clamp(q / .22, 0, 1));
           this.rodAngle = base + (raised - base) * smoothstep(0, 1, clamp(q / .55, 0, 1));
           this.lineMode = 'fish';
@@ -760,7 +763,9 @@
           const q = clamp(this.t / this.timer, 0, 1);
           this.fishX = hold[0]; this.fishY = hold[1];
           this.fishLift = 25 * scale * (1 - smoothstep(0, 1, q));
-          this.fishHeading = Math.PI * .9; this.fishWiggle = Math.sin(this.t * 15) * .12 * (1 - q);
+          this.fishHeading = Math.PI * .9 + Math.sin(this.t * 14) * .12 * (1 - q);
+          this.fishWiggle = Math.sin(this.t * 26) * .33 * (1 - q * .55);
+          this.fishThrash = .9 * (1 - q * .6);
           this.fishVisible = true; this.floatA = 0; this.lineMode = 'fish';
           this.lineA = 1 - smoothstep(0, 1, q);
           this.rodAngle = raised + (base + .35 - raised) * smoothstep(0, 1, q);
@@ -794,6 +799,7 @@
           break;
         }
       }
+      this.thrashPhase += dt * (2.4 + 22 * this.fishThrash);
     }
     burst(scene, count, power, x = this.fx, y = this.fy) {
       if (scene.splashes.length >= 200) return;
@@ -837,17 +843,26 @@
       if (scene && this.caught && this.caughtCell >= 0 && this.fishVisible) {
         const f = this.caught, n = BODY.segments, fs = f.size * scene.sim.scale;
         const ox = f.x * scene.w, oy = f.y * scene.h, seg = BODY.length * fs / n, spine = this.hookSpine;
+        const thrash = this.fishThrash, bendAmp = BODY.length * fs * (.06 + .22 * thrash);
+        const nx = -Math.sin(this.fishHeading), ny = Math.cos(this.fishHeading);
         for (let i = 0; i <= n; i++) {
-          spine[i * 2] = ox - Math.cos(this.fishHeading) * seg * i;
-          spine[i * 2 + 1] = oy - Math.sin(this.fishHeading) * seg * i;
+          const u = i / n;
+          // A travelling S-curve starts at the head and whips towards the tail; the whole body
+          // also rolls through fishWiggle, so a hooked koi thrashes instead of swinging rigidly.
+          const wave = (Math.sin(this.thrashPhase - u * 5.2) * .8 + Math.sin(this.thrashPhase * 1.3 - u * 2.1) * .35)
+            * bendAmp * Math.pow(u, 1.1);
+          const bow = Math.sin(this.thrashPhase * .63) * bendAmp * .35 * Math.sin(Math.PI * u);
+          spine[i * 2] = ox - Math.cos(this.fishHeading) * seg * i + nx * (wave + bow);
+          spine[i * 2 + 1] = oy - Math.sin(this.fishHeading) * seg * i + ny * (wave + bow);
         }
-        const saved = f.spine;
-        f.spine = spine;
+        const saved = f.spine, savedAmp = f.amp, savedPhase = f.phase, savedTurn = f.turn;
+        f.spine = spine; f.amp = savedAmp + .65 * thrash; f.phase = savedPhase + this.thrashPhase * thrash;
+        f.turn = savedTurn + Math.sin(this.thrashPhase * 1.7) * thrash;
         scene.koi(f, this.caughtCell, {
           x: this.fishX, y: this.fishY, lift: this.fishLift,
           turn: this.fishWiggle, layer: this.fishLift > 1 ? 'air' : 'under'
         });
-        f.spine = saved;
+        f.spine = saved; f.amp = savedAmp; f.phase = savedPhase; f.turn = savedTurn;
       }
       // The hat is deliberately last in the air batch: it is the highest fishing layer and covers
       // the rod butt, line and even a passing fish instead of being speared by the shaft.
