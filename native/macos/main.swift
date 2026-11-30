@@ -94,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var statusItem: NSStatusItem?
   private var refresh: Timer?
   private var spaceSwitchWork: DispatchWorkItem?
+  private var occluder: NSWindow?  // selftest only: a window covering the pond
   private var screenSignature = ""
   // "single" = one pond on the menu-bar screen, "multi" = one per screen, "shared" = one across all screens.
   private var screenMode = UserDefaults.standard.string(forKey: "MoYuScreenMode") ?? "single"
@@ -353,15 +354,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // wallpaper views out of that heuristic; the app already handles visibility itself via applyPause.
   private func disableOcclusionThrottling(_ view: WKWebView) {
     if #available(macOS 14.0, *) { view.configuration.preferences.inactiveSchedulingPolicy = .none }
-    let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-    if view.responds(to: selector) {
-      _ = view.perform(selector, with: false)
-    } else if view.responds(to: NSSelectorFromString("windowOcclusionDetectionEnabled")) {
-      view.setValue(false, forKey: "windowOcclusionDetectionEnabled")
-    }
+    // WKWebView exposes this as a KVC property, not as a declared method: responds(to:) returns
+    // false for it, so checking that first silently skipped the whole fix. Set it directly.
+    view.setValue(false, forKey: "windowOcclusionDetectionEnabled")
   }
 
-  private func newWebView(dockInset: CGFloat = 0) -> WKWebView {
+  private func newWebView(dockInset: CGFloat = 0, wallpaper: Bool = false) -> WKWebView {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .default()
     config.applicationNameForUserAgent = "BichiKoiPond/1.1"
@@ -371,6 +369,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let source = "document.documentElement.style.setProperty('--dock-inset','\(Int(dockInset))px');"
       config.userContentController.addUserScript(
         WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+    }
+    // A wallpaper is behind other windows by design. WebKit reports its page as hidden under Stage
+    // Manager, and the page stops its animation loop on document.hidden. Keep the pond's own view
+    // believing it is visible; the app still pauses it for real sleep via applyPause. The interactive
+    // window keeps the real visibility so dialogs and audio behave normally there.
+    if wallpaper {
+      let visibility = """
+      try {
+        Object.defineProperty(Document.prototype, 'hidden', {configurable:true, get(){return false;}});
+        Object.defineProperty(Document.prototype, 'visibilityState', {configurable:true, get(){return 'visible';}});
+      } catch (e) {}
+      """
+      config.userContentController.addUserScript(
+        WKUserScript(source: visibility, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
     let view = WKWebView(frame: .zero, configuration: config)
     view.setValue(false, forKey: "drawsBackground")
@@ -416,7 +428,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       window.hasShadow = false
       window.ignoresMouseEvents = true
       window.title = "MoYu Wallpaper"
-      let view = newWebView(dockInset: target.dock)
+      let view = newWebView(dockInset: target.dock, wallpaper: true)
       window.contentView = view
       window.orderFrontRegardless()
 
@@ -866,6 +878,29 @@ extension AppDelegate {
     at(4) {
       self.js(self.wallpaper[0].webView, fpsRead) { s in NSLog("SELFTEST INFO wallpaper rain %.0f fps", s["fps"] as? Double ?? 0) }
       self.snapshot(self.wallpaper[0].webView, "4-rain", into: folder)
+    }
+    // Optional occlusion scenario: a normal-level window covers the desktop the way a Stage Manager
+    // front app does. The pond must keep animating (visibility override) and stay near full rate.
+    if ProcessInfo.processInfo.environment["BICHI_SELFTEST_OCCLUDE"] == "1" {
+      at(0) {
+        let screen = self.wallpaper[0].frame
+        let cover = NSWindow(contentRect: screen, styleMask: [.borderless], backing: .buffered, defer: false)
+        cover.level = .normal
+        cover.isOpaque = true
+        cover.backgroundColor = .white
+        cover.orderFrontRegardless()
+        self.occluder = cover
+      }
+      at(1) { self.js(self.wallpaper[0].webView, "return { hidden: document.hidden, state: document.visibilityState, t: time }") { s in
+        check(s["hidden"] as? Bool == false && s["state"] as? String == "visible", "wallpaper page stays visible while covered (\(s["state"] ?? "?"))")
+      } }
+      at(5) { self.js(self.wallpaper[0].webView, fpsStart) { _ in } }
+      at(4) { self.js(self.wallpaper[0].webView, fpsRead) { s in
+        let fps = s["fps"] as? Double ?? 0
+        NSLog("SELFTEST INFO wallpaper OCCLUDED %.0f fps", fps)
+        check(fps > 30, "wallpaper keeps animating while covered (\(Int(fps)) fps)")
+      } }
+      at(0) { self.occluder?.orderOut(nil); self.occluder = nil }
     }
     at(2) { self.togglePause() }
     at(2) { self.js(self.wallpaper[0].webView, probe) { s in t0 = [s["t"] as? Double ?? 0]; check(s["paused"] as? Bool == true, "pause from the menu reaches the wallpaper") } }
