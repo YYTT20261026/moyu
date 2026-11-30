@@ -942,7 +942,7 @@ void main(){
       plant(layer, def, x, y, angle, sx, sy, bend, leaf, unit, color = WHITE) {
         if (!disposed) queue[layer].push(['p', def, x, y, angle, sx, sy, bend, leaf, color[3]]);
       },
-      fish(layer, cell, pose, s, cx, cy, k, color = WHITE) { if (!disposed && layer === 'under' && fishCanvases[cell]) queue[layer].push(['f', fishCanvases[cell], Float32Array.from(pose), s, cx, cy, k, color[3]]); },
+      fish(layer, cell, pose, s, cx, cy, k, color = WHITE) { if (!disposed && (layer === 'under' || layer === 'air') && fishCanvases[cell]) queue[layer].push(['f', fishCanvases[cell], Float32Array.from(pose), s, cx, cy, k, color[3]]); },
       render(time, dt, env) {
         if (disposed) return false;
         ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0); ctx.clearRect(0, 0, state.w, state.h);

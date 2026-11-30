@@ -611,7 +611,7 @@
     constructor(rnd) {
       Object.assign(this, { rnd, state: 'quiet', timer: 7 + rnd() * 8, alpha: 0, t: 0,
         bend: 0, dip: 0, bob: rnd() * TAU, hook: 0, x: 0, y: 0, fx: 0, fy: 0,
-        caught: null, caughtCell: -1, leap: 0 });
+        caught: null, lastCaught: null, caughtCell: -1, leap: 0, swing: 0, tipLift: 0 });
     }
     update(dt, R, scene, settings) {
       const out = settings.angler !== false && settings.weather !== 'snow';
@@ -626,39 +626,52 @@
           this.timer -= dt;
           this.bend += (0 - this.bend) * Math.min(1, dt * 5);
           this.dip += (0 - this.dip) * Math.min(1, dt * 4);
-          if (this.timer <= 0) { this.state = 'bite'; this.t = 0; this.timer = .5 + this.rnd() * .4; }
+          this.tipLift += (0 - this.tipLift) * Math.min(1, dt * 4);
+          if (this.timer <= 0) { this.state = 'bite'; this.t = 0; this.timer = .65 + this.rnd() * .35; }
           break;
         case 'bite':
           // Hook one of the koi actually swimming in the pond; it stays a member of the school,
           // we only draw it at the float for a moment. Never hook the same fish twice in a row.
           if (!this.caught && scene.sim.fish.length) {
-            const pool = scene.sim.fish.filter(f => f !== this.caught), pick = pool[Math.floor(this.rnd() * pool.length)];
+            const pool = scene.sim.fish.filter(f => f !== this.lastCaught), pick = pool.length ? pool[Math.floor(this.rnd() * pool.length)] : scene.sim.fish[0];
             this.caught = pick; this.caughtCell = scene.sim.fish.indexOf(pick);
             this.caughtFrom = { x: pick.x, y: pick.y, depth: pick.depth };
           }
-          // The float jerks under and the rod tip bends down; the hooked fish pulls for a moment.
-          this.dip = Math.min(1, this.t / .18);
-          this.bend = Math.min(1, this.t / .28);
+          // Two uneven tugs pull the float under and load the rod before the fisher strikes.
+          const tug = smoothstep(0, .1, this.t) * (.45 + .55 * Math.abs(Math.sin(this.t * 15)));
+          this.dip = tug; this.bend = Math.min(1, this.t / .2) * (.65 + tug * .35);
           if (this.t > .2 && !this.hook) { this.hook = 1; scene.drop(this.fx, this.fy, 13 * scene.scale, .75); }
-          if (this.t > this.timer) { this.state = 'reel'; this.t = 0; this.timer = 1.1; }
+          if (this.t > this.timer) { this.state = 'reel'; this.t = 0; this.timer = 1.65; this.splash = 0; }
           break;
-        case 'reel':
-          // The hooked koi rises out of the water at the float, hangs for a beat, then drops back
-          // and rejoins the school. The rod snaps straight as the fish leaves the surface.
-          this.bend = Math.max(0, 1 - this.t / .25);
-          this.dip = Math.max(0, 1 - this.t / .3);
-          this.leap = Math.sin(Math.min(1, this.t / this.timer) * Math.PI) * 78 * scene.scale;
-          if (this.t > .26 && !this.splash) { this.splash = 1; scene.drop(this.fx, this.fy, 9 * scene.scale, .5);
-            if (scene.splashes.length < 200) for (let i = 0; i < 9; i++) {
-              const a = this.rnd() * TAU, v = (36 + this.rnd() * 60) * scene.scale;
-              scene.splashes.push({ x: this.fx, y: this.fy, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
-                s: scene.scale * (.7 + this.rnd() * .7), age: 0, life: .22 + this.rnd() * .2, ring: false });
-            }
+        case 'reel': {
+          // Strike, ease the fish upwards, let it hang and wriggle, then accelerate back to the pond.
+          // Separate take-off and landing splashes make the motion readable without moving the seat.
+          const t = this.t, u = clamp(t / this.timer, 0, 1), maxLeap = 92 * scene.scale;
+          this.tipLift = smoothstep(0, .16, t) * (1 - smoothstep(1.05, 1.6, t));
+          this.bend = (1 - smoothstep(0, .22, t)) * .8 + Math.sin(t * 13) * .08 * (1 - u);
+          this.dip = 1 - smoothstep(.04, .34, t);
+          if (t < .18) this.leap = 0;
+          else if (t < .68) {
+            const q = clamp((t - .18) / .5, 0, 1);
+            this.leap = maxLeap * (1 - Math.pow(1 - q, 3));
+          } else if (t < 1.05) this.leap = maxLeap + Math.sin((t - .68) / .37 * Math.PI) * 5 * scene.scale;
+          else {
+            const q = clamp((t - 1.05) / .5, 0, 1);
+            this.leap = maxLeap * (1 - q * q);
           }
-          if (this.t > this.timer) {
-            if (this.splash === 2) scene.drop(this.fx, this.fy, 8 * scene.scale, .45);
-            this.state = 'quiet'; this.t = 0; this.hook = 0; this.splash = 0; this.leap = 0;
-            const released = this.caught; this.caught = null; this.caughtCell = -1;
+          const airborne = clamp(this.leap / maxLeap, 0, 1);
+          this.swing = Math.sin((t - .18) * 8) * 10 * scene.scale * airborne;
+          if (t > .18 && !this.splash) {
+            this.splash = 1; scene.drop(this.fx, this.fy, 10 * scene.scale, .55);
+            this.burst(scene, 10, 1);
+          }
+          if (t > 1.48 && this.splash === 1) {
+            this.splash = 2; scene.drop(this.fx, this.fy, 12 * scene.scale, .7);
+            this.burst(scene, 14, 1.2);
+          }
+          if (t > this.timer) {
+            this.state = 'quiet'; this.t = 0; this.hook = 0; this.splash = 0; this.leap = 0; this.swing = 0;
+            const released = this.caught; this.caught = null; this.lastCaught = released; this.caughtCell = -1;
             // Put the koi back where it was hooked, still a normal member of the school.
             if (released && this.caughtFrom) {
               released.x = this.caughtFrom.x; released.y = this.caughtFrom.y;
@@ -666,49 +679,61 @@
             }
             this.caughtFrom = null;
             this.timer = 14 + this.rnd() * 22;
-          } else if (this.t > this.timer - .25 && this.splash === 1) this.splash = 2;
+          }
           break;
+        }
+      }
+    }
+    burst(scene, count, power) {
+      if (scene.splashes.length >= 200) return;
+      for (let i = 0; i < count; i++) {
+        const a = this.rnd() * TAU, v = (36 + this.rnd() * 60) * scene.scale * power;
+        scene.splashes.push({ x: this.fx, y: this.fy, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+          s: scene.scale * (.7 + this.rnd() * .7), age: 0, life: .22 + this.rnd() * .2, ring: false });
       }
     }
     draw(R, scale, look, scene) {
       const A = this.alpha;
       if (A <= .01) return;
       const S = R.sprites, lit = [look.bright * look.tint[0] * A, look.bright * look.tint[1] * A, look.bright * look.tint[2] * A, A];
-      const s = scale * 8;
-      // The rod butt sits in the fisher's hands; the tip reaches the float. Angle follows the line
-      // from seat to float and bends down with the bite, so the whole rig reads as one connected thing.
+      // The latest design calls for a hat one third smaller (two thirds of its former size).
+      const s = scale * 8 * 2 / 3, hatR = 12 * s / S.angler_body.ppu;
       const dx = this.fx - this.x, dy = this.fy - this.y, reach = Math.hypot(dx, dy);
-      const a = Math.atan2(dy, dx) + this.bend * .12;
-      R.sprite('surface', S.angler_body, this.x, this.y, a, s, s, lit);
+      const baseA = Math.atan2(dy, dx);
+      const a = baseA + Math.sin(this.bob * .7) * .008 + this.bend * .12 - this.tipLift * .18;
+      let tx = this.x, ty = this.y;
       if (S.angler_rod) {
-        // The rod lies on top of the hat, not under it: draw it in the air layer and start at the
-        // upper rim so the whole shaft reads as resting across the brim.
-        const hatR = 12 * s / S.angler_body.ppu;
-        const rs = (reach * 1.02 + hatR) / 120;
-        R.sprite('air', S.angler_rod, this.x + Math.cos(a) * hatR * .55, this.y + Math.sin(a) * hatR * .55 - hatR * .35,
-          a, rs, rs * 1.3, lit);
+        // Draw the shaft first. Its pivot and tip are derived from the sprite itself, so the line
+        // stays attached throughout the strike instead of drifting away from the rod.
+        const rodUnits = 115, rs = (reach + hatR * .12) / rodUnits;
+        const rx = this.x + Math.cos(a) * hatR * .12, ry = this.y + Math.sin(a) * hatR * .12 - hatR * .08;
+        R.sprite('air', S.angler_rod, rx, ry, a, rs, rs * 1.3, lit);
+        tx = rx + Math.cos(a) * rodUnits * rs; ty = ry + Math.sin(a) * rodUnits * rs;
       }
-      // A fine line from the rod tip to the float.
-      const tx = this.x + Math.cos(a) * reach * .96, ty = this.y + Math.sin(a) * reach * .96;
+      const airborne = this.state === 'reel' && this.leap > 1;
+      const hx = this.fx + this.swing, hy = this.fy - this.leap;
+      const lxTo = this.state === 'reel' ? hx : this.fx, lyTo = this.state === 'reel' ? hy : this.fy;
       const line = S.streak;
       if (line) {
-        const lx = (tx + this.fx) / 2, ly = (ty + this.fy) / 2, ll = Math.hypot(this.fx - tx, this.fy - ty) / (line.canvas.width / line.ppu);
-        R.sprite('surface', line, lx, ly, Math.atan2(this.fy - ty, this.fx - tx), ll, scale * .16, [.92, .9, .78, A * .55]);
+        const lx = (tx + lxTo) / 2, ly = (ty + lyTo) / 2, ll = Math.hypot(lxTo - tx, lyTo - ty) / (line.canvas.width / line.ppu);
+        R.sprite('air', line, lx, ly, Math.atan2(lyTo - ty, lxTo - tx), ll, scale * .16, [.92, .9, .78, A * .62]);
       }
       if (S.angler_float) {
         const bob = Math.sin(this.bob) * 1.4 * scale, sy = this.fy + bob + this.dip * 6 * scale;
-        R.sprite('surface', S.angler_float, this.fx, sy, 0, scale * 2.8, scale * (2.8 - this.dip * .9), [1.08, 1.04, .98, A]);
+        const floatA = this.state === 'reel' ? 1 - smoothstep(.12, .38, this.t) : 1;
+        R.sprite('surface', S.angler_float, this.fx, sy, 0, scale * 2.8, scale * (2.8 - this.dip * .9), [1.08, 1.04, .98, A * floatA]);
         if (this.dip > .1) R.sprite('shadow', S.dot, this.fx, this.fy, 0, 8 * scale, 5 * scale, [0, 0, 0, .3 * this.dip]);
       }
-      // The hooked koi is one of the pond's own fish, drawn above the water as it leaps. Its shadow
-      // stays on the surface; the fish itself hangs from the line and drops back when the reel ends.
-      if (scene && this.caught && this.leap > 1 && this.caughtCell >= 0) {
-        const f = this.caught;
+      // The hooked koi stays at the float from the first tug, then its body and fins rise together.
+      if (scene && this.caught && this.caughtCell >= 0 && (this.state === 'bite' || this.state === 'reel')) {
+        const f = this.caught, wriggle = airborne ? Math.sin(this.t * 12) * .2 * clamp(this.leap / (92 * scale), 0, 1) : 0;
         scene.koi(f, this.caughtCell, {
-          x: this.fx + Math.cos(this.bob * .7) * 4 * scale,
-          y: this.fy, lift: this.leap, layer: 'air'
+          x: hx, y: this.fy, lift: this.leap, turn: wriggle - (airborne ? .1 : 0), layer: airborne ? 'air' : 'under'
         });
       }
+      // The hat is deliberately last in the air batch: it is the highest fishing layer and covers
+      // the rod butt, line and even a passing fish instead of being speared by the shaft.
+      R.sprite('air', S.angler_body, this.x, this.y, baseA, s, s, lit);
     }
   }
 
@@ -1443,8 +1468,15 @@
       // fishPose spines are absolute pixels from the fish's own swim path. For a hooked koi drawn
       // at the float, shift the whole spine there and clear the depth fog so it reads above water.
       if (override) {
-        const dx = cx - ox, dy = cy - oy;
-        for (let i = 0; i < pose.length; i += 4) { pose[i] += dx; pose[i + 1] += dy; }
+        const dx = cx - ox, dy = cy - oy, turn = override.turn || 0, c = Math.cos(turn), si = Math.sin(turn);
+        for (let i = 0; i < pose.length; i += 4) {
+          if (turn) {
+            const px = pose[i] - ox, py = pose[i + 1] - oy, nx = pose[i + 2], ny = pose[i + 3];
+            pose[i] = ox + px * c - py * si; pose[i + 1] = oy + px * si + py * c;
+            pose[i + 2] = nx * c - ny * si; pose[i + 3] = nx * si + ny * c;
+          }
+          pose[i] += dx; pose[i + 1] += dy;
+        }
       }
       const k = 1 - f.depth * .09, fogA = .05 + f.depth * .34, fog = [look.water[0], look.water[1], look.water[2], fogA];
       // The shadow lies on the bed: a fish near the bottom casts a dark, sharp one right beside it;
@@ -1453,6 +1485,9 @@
       // Pectoral fins spread when gliding or braking, fold back at speed, the inner one flares in a turn.
       const L = BODY.length * s, bl = f.v / L, pal = fishPalette(f), finDef = R.sprites[pal.kind === 'utsuri' ? 'finMoto' : 'fin'];
       const tint = pal.kind === 'utsuri' ? [1, 1, 1, .92] : this.finTint[f.palette];
+      const lift = override?.lift || 0, by = cy - lift;
+      const finLayer = override?.layer || 'under';
+      const finFog = override ? [look.water[0], look.water[1], look.water[2], .04] : fog;
       // Eased, not switched: the fanning fades out as the fish picks up thrust, so it never pops on and off.
       const fan = clamp(1 - f.thrust / .45, 0, 1);
       const base = 1.05 - .6 * clamp(bl / 1.4, 0, 1) + Math.sin(this.time * 4.2 + f.seed) * .16 * fan;
@@ -1462,12 +1497,11 @@
         for (const side of [1, -1]) {
           const spread = (base + clamp(side * f.turn * .35, -.3, .5)) * spreadK, ang = heading + side * (Math.PI - spread);
           const X = cx + (px + nx * hw * side - cx) * k, Y = cy + (py + ny * hw * side - cy) * k, fs = s * k * .85 * size;
-          R.sprite('under', finDef, X, Y, ang, fs, side * fs, tint, fog);
+          R.sprite(finLayer, finDef, X, Y - lift, ang, fs, side * fs, tint, finFog);
           if (size === 1) R.sprite('shadow', finDef, X + dx, Y + dy, ang, fs, side * fs, [0, 0, 0, sh[3] * .6], blur);
         }
       }
       // A hooked koi leaps: its body rises above the water while the shadow stays on the surface.
-      const lift = override?.lift || 0, by = cy - lift;
       if (lift > 0) sh[3] *= Math.max(.15, 1 - lift / (70 * this.scale));
       R.fish('shadow', cell, pose, s, cx, cy, k, sh, blur, dx, dy);
       const outFog = override ? [look.water[0], look.water[1], look.water[2], .04] : fog;
@@ -1479,8 +1513,8 @@
       const items = this.depthItems; let count = 0;
       for (let i = 0; i < sim.fish.length; i++) {
         const f = sim.fish[i];
-        // The hooked koi is drawn above the water by the angler while it leaps.
-        if (this.angler.caught === f && this.angler.leap > 1) continue;
+        // The hooked koi is drawn at the float by the angler from the first tug until release.
+        if (this.angler.caught === f && (this.angler.state === 'bite' || this.angler.state === 'reel')) continue;
         const item = items[count] || (items[count] = {});
         item.d = f.depth ?? .5; item.f = f; item.i = i; item.t = null; count++;
       }
