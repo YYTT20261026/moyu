@@ -8,9 +8,12 @@ import Cocoa
 import ServiceManagement
 import WebKit
 
-// The wallpaper takes key status while one of its panels is open, so the naming and city fields accept typing.
+// The wallpaper must not take key status on an ordinary click: doing so activates this app and makes
+// Stage Manager switch to it. Only a panel needs typing, so key status is granted for that moment.
 final class WallpaperWindow: NSWindow {
-  override var canBecomeKey: Bool { true }
+  var wantsKey = false
+  override var canBecomeKey: Bool { wantsKey }
+  override var canBecomeMain: Bool { false }
 }
 
 // The click catcher must never take focus or activate the app: canJoinAllApplications would make it
@@ -342,8 +345,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       pane.window.level = Self.aboveDesktop
       pane.window.ignoresMouseEvents = false
       NSApp.activate(ignoringOtherApps: true)
+      pane.window.wantsKey = true
       pane.window.makeKeyAndOrderFront(nil)
     } else {
+      pane.window.wantsKey = false
+      pane.window.resignKey()
       pane.window.level = Self.wallpaperLevel
       pane.window.ignoresMouseEvents = true
       pane.hot = false
@@ -828,6 +834,8 @@ extension AppDelegate {
       check(pane.overlay.isVisible, "click catcher is on screen")
       check(!pane.overlay.canBecomeKey && !pane.overlay.canBecomeMain,
         "click catcher never takes key status or activates the app")
+      check(!pane.window.canBecomeKey && !pane.window.isKeyWindow,
+        "wallpaper window cannot be promoted by a click")
       if #available(macOS 13.0, *) {
         check(pane.overlay.collectionBehavior.contains(.auxiliary) && !pane.overlay.collectionBehavior.contains(.canJoinAllApplications),
           "click catcher stays out of the front app's Stage Manager group")
