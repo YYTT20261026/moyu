@@ -629,7 +629,7 @@
         floatX: 0, floatY: 0, floatA: 1, floatLift: 0, lineA: 1, lineMode: 'float',
         floatDesign: ANGLER_FLOAT.slice(), habs: null,
         rodAngle: 0, hatAngle: 0, events: 0, bite: false, approachAngle: -.46,
-        rounds: 5, lineRisk: .06, snapCheck: 0, snapFrom: null,
+        rounds: 5, lineRisk: .06, snapCheck: 0, snapFrom: null, snapAngle: -.46, fightHeading: null, prevFX: null, prevFY: null, probes: 3,
         hookSpine: new Float32Array((BODY.segments + 1) * 2) });
     }
     begin(state, timer) {
@@ -753,14 +753,18 @@
           this.fishX = from[0] + (endX - from[0]) * q; this.fishY = from[1] + (endY - from[1]) * q;
           this.fishHeading = Math.atan2(endY - from[1], endX - from[0]) + Math.sin(this.t * 7) * .06;
           this.fishWiggle = Math.sin(this.t * 7) * .04; this.fishThrash = .16; this.fishVisible = true;
-          if (this.t >= this.timer) this.begin('nibble', 3.2);
+          if (this.t >= this.timer) {
+            // One to three tentative taps, chosen fresh each visit.
+            this.probes = 1 + Math.floor(this.rnd() * 3);
+            this.begin('nibble', this.probes * 1.02 + .1);
+          }
           break;
         }
         case 'nibble': {
           // Three deliberate probes: glide in along a fixed axis, tap the float, flinch back,
           // then hover. Keeping the approach on one line (instead of orbiting the float) makes
           // the hesitation read as a fish testing the bait rather than circling it.
-          const CYCLE = 1.02, PROBES = 3;
+          const CYCLE = 1.02, PROBES = this.probes || 3;
           const phase = this.t / CYCLE, probe = Math.min(Math.floor(phase), PROBES - 1);
           const local = Math.min(phase - probe, 1);
           const toward = smoothstep(0, .40, local) * (1 - smoothstep(.54, .76, local));
@@ -800,36 +804,20 @@
                 for (let tries = 0; tries < 8 && i > 0 && Math.abs(wrap(a - this.pullAngles[i - 1])) < 1.3; tries++) a = this.rnd() * TAU;
                 this.pullAngles.push(a);
               }
+              this.fightHeading = null; this.prevFX = null; this.prevFY = null;
               this.begin('fight', this.rounds * (.75 + this.rnd() * .2));
               scene.drop(this.fishX, this.fishY, 13 * scale, .75);
               this.burst(scene, 10, 1.1, this.fishX, this.fishY);
             } else {
-              // Only sniffed the bait: drift off unhurried, keep the float calm, try another koi later.
-              this.giveUpFrom = [this.fishX, this.fishY]; // lock the start so displacement cannot accumulate
-              this.begin('giveUp', 2.1);
+              // Only sniffed the bait and lost interest: let go at once and hand it straight back to
+              // its own swim loop, with no turn-away animation at all.
+              const left = this.caught;
+              this.settle(scene); this.lastCaught = left;
+              this.caught = null; this.caughtCell = -1; this.caughtFrom = null;
+              this.fishVisible = false;
+              this.floatX = this.fx; this.floatY = this.fy + Math.sin(this.bob) * 1.4 * scale;
+              this.begin('quiet', 4 + this.rnd() * 7);
             }
-          }
-          break;
-        }
-        case 'giveUp': {
-          const q = clamp(this.t / this.timer, 0, 1), e = smoothstep(0, 1, q);
-          // Lose interest and amble off toward open water, then simply carry on on its own.
-          // Interpolate from a fixed start locked on entry; reading fishX/fishY again here would
-          // re-aim every frame and make the koi shoot away.
-          const from = this.giveUpFrom || [this.fishX, this.fishY];
-          const dx = from[0] - this.fx, dy = from[1] - this.fy, d = Math.hypot(dx, dy) || 1;
-          const dist = 46 * scale;
-          this.fishX = from[0] + dx / d * dist * e; this.fishY = from[1] + dy / d * dist * e;
-          this.fishHeading = Math.atan2(dy, dx) + Math.sin(this.t * 6) * .07;
-          // Ease the hooked-koi distortion to zero so the hand-off to the plain swim draw is seamless.
-          const fade = 1 - smoothstep(.6, 1, q);
-          this.fishWiggle = Math.sin(this.t * 8) * .05 * fade; this.fishThrash = .16 * fade; this.fishVisible = true;
-          this.floatX = this.fx; this.floatY = this.fy + Math.sin(this.bob) * 1.4 * scale;
-          this.rodAngle = base + Math.sin(this.bob * .7) * .008;
-          if (this.t >= this.timer) {
-            const left = this.caught;
-            this.settle(scene); this.lastCaught = left; this.caught = null; this.caughtCell = -1; this.caughtFrom = null;
-            this.fishVisible = false; this.begin('quiet', 4 + this.rnd() * 7);
           }
           break;
         }
@@ -841,21 +829,26 @@
           const pull = (this.pullAngles && this.pullAngles[round] != null) ? this.pullAngles[round] : this.approachAngle;
           const ax = Math.cos(pull), ay = Math.sin(pull), px = -ay, py = ax;
           // Dash out hard, hang on briefly, then get hauled back in: reach 26 → 130 → 26.
-          const dash = smoothstep(0, .34, lt) * (1 - smoothstep(.62, 1, lt));
-          const reach = (26 + 104 * dash) * scale;
-          const side = Math.sin(this.t * 7.5 + round) * (6 + 15 * dash) * scale;
+          const dash = smoothstep(0, .40, lt) * (1 - smoothstep(.68, 1, lt));
+          const reach = (24 + 62 * dash) * scale;
+          const side = Math.sin(this.t * 6 + round) * (5 + 10 * dash) * scale;
           this.fishX = this.fx + ax * reach + px * side;
           this.fishY = this.fy + ay * reach + py * side;
           this.floatX = this.fishX + 12 * scale; this.floatY = this.fishY - 9 * scale;
           this.dip = .6 + .4 * dash;
           // Head points the way it is being dragged: outward on the run, back at the float on the haul.
-          const dir = lt < .34 ? 1 : lt < .62 ? .15 : -1;
-          this.fishHeading = Math.atan2(ay * dir + py * Math.sin(this.t * 8) * .5,
-            ax * dir + px * Math.sin(this.t * 8) * .5) + Math.sin(this.t * 14) * .12;
-          this.fishWiggle = Math.sin(this.t * 24) * .34 + Math.sin(this.t * 41) * .07;
-          this.fishThrash = .95 + .05 * Math.sin(this.t * 30); this.fishVisible = true;
-          // The rod is hauled over and shivers under the load.
-          this.rodAngle = base + .08 + dash * .22 + Math.sin(this.t * 21) * .045;
+          // The hooked koi keeps its nose pointed away from the rod and fights outward while the
+          // body is dragged in and out. It eases towards each new bearing instead of spinning round,
+          // and never pivots on the nose because the whole body just drifts.
+          // Pick up from wherever the snout already points, then ease round to the new bearing.
+          if (this.fightHeading == null) this.fightHeading = this.fishHeading;
+          const wantH = pull + Math.sin(this.t * 4.5) * .26;
+          this.fightHeading += wrap(wantH - this.fightHeading) * Math.min(1, dt * 2.5);
+          this.fishHeading = this.fightHeading;
+          this.fishWiggle = Math.sin(this.t * 16) * .2 + Math.sin(this.t * 27) * .05;
+          this.fishThrash = .58 + .07 * Math.sin(this.t * 22); this.fishVisible = true;
+          // The rod bends and trembles, but far less violently than before.
+          this.rodAngle = base + .05 + dash * .12 + Math.sin(this.t * 15) * .025;
           // A splash at the peak of every dash, one per round.
           if (this.events <= round && dash > .55) {
             scene.drop(this.floatX, this.floatY, 10 * scale, .55);
