@@ -944,6 +944,56 @@
     }
     return sprites;
   }
+  // A fisher at the lower-right bank, seen from above like the rest of the pond: a woven hat over a
+  // dark rain cape, a shoulder and two hands holding the rod. Drawn in parts so the fisher can lean
+  // back when a fish bites. Units match the other sprite helpers; the rod is drawn as a thin line.
+  function anglerSprites(ppu = 4) {
+    const out = {};
+    {
+      const c = canvas(26 * ppu, 30 * ppu), x = c.getContext('2d'); x.scale(ppu, ppu); x.translate(13, 15);
+      // Shadow-free body: blue-grey cape in broken planes, sleeves and a hint of seated knees.
+      const cape = x.createLinearGradient(-4, -8, 5, 9);
+      cape.addColorStop(0, '#4a5a52'); cape.addColorStop(.55, '#33463f'); cape.addColorStop(1, '#23352f');
+      x.fillStyle = cape;
+      x.beginPath(); x.moveTo(-3, -6); x.quadraticCurveTo(-7, 0, -6, 7); x.quadraticCurveTo(0, 11, 6, 8); x.quadraticCurveTo(8, 1, 4, -6); x.closePath(); x.fill();
+      x.strokeStyle = 'rgba(18,32,27,.55)'; x.lineWidth = .4;
+      x.beginPath(); x.moveTo(-2, -4); x.quadraticCurveTo(0, 3, -1, 8); x.moveTo(2.5, -4); x.quadraticCurveTo(3.5, 3, 3, 8); x.stroke();
+      // Straw hat: a wide ochre disc with concentric weave and a darker crown.
+      const hat = x.createRadialGradient(-1, -1, 1, 0, 0, 10);
+      hat.addColorStop(0, '#e0c184'); hat.addColorStop(.6, '#c7a469'); hat.addColorStop(1, '#927044');
+      x.fillStyle = hat; x.beginPath(); x.ellipse(0, -5, 9.4, 8.2, .12, 0, TAU); x.fill();
+      x.strokeStyle = 'rgba(94,66,34,.45)'; x.lineWidth = .3;
+      for (let i = 1; i <= 3; i++) { x.beginPath(); x.ellipse(0, -5, 9.4 - i * 2.1, 8.2 - i * 1.8, .12, 0, TAU); x.stroke(); }
+      x.fillStyle = '#8b6840'; x.beginPath(); x.ellipse(0, -5.6, 3.4, 2.9, .12, 0, TAU); x.fill();
+      x.fillStyle = 'rgba(255,238,198,.35)'; x.beginPath(); x.ellipse(-1.6, -7, 1.6, 1, -.2, 0, TAU); x.fill();
+      // Two hands: small warm ovals in front of the body, where the rod is held.
+      x.fillStyle = '#c99a72';
+      x.beginPath(); x.ellipse(3.4, 1.2, 1.5, 1.1, .5, 0, TAU); x.fill();
+      x.beginPath(); x.ellipse(5.2, 3.4, 1.4, 1, .5, 0, TAU); x.fill();
+      out.body = { canvas: c, ppu, px: .5, py: .5 };
+    }
+    {
+      // Rod: pivot at the butt in the fisher's hands, tapering to a fine tip pointing +x.
+      const c = canvas(120 * ppu, 6 * ppu), x = c.getContext('2d'); x.scale(ppu, ppu); x.translate(1, 3);
+      x.lineCap = 'round';
+      x.strokeStyle = '#6b4a2c'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(0, 0); x.lineTo(24, -.9); x.stroke();
+      x.strokeStyle = '#9a7747'; x.lineWidth = 1; x.beginPath(); x.moveTo(22, -.85); x.lineTo(72, -2.1); x.stroke();
+      x.strokeStyle = '#c8ab74'; x.lineWidth = .5; x.beginPath(); x.moveTo(70, -2); x.lineTo(116, -2.6); x.stroke();
+      x.strokeStyle = 'rgba(240,225,184,.5)'; x.lineWidth = .22; x.beginPath(); x.moveTo(2, -.2); x.lineTo(114, -2.5); x.stroke();
+      out.rod = { canvas: c, ppu, px: 1 / 120, py: .5 };
+    }
+    {
+      // Float: a slim red-and-white bobber seen from above with a small dark eye.
+      const c = canvas(10 * ppu, 10 * ppu), x = c.getContext('2d'); x.scale(ppu, ppu); x.translate(5, 5);
+      x.fillStyle = 'rgba(20,50,45,.25)'; x.beginPath(); x.ellipse(1, 2, 2.6, 1.6, 0, 0, TAU); x.fill();
+      x.fillStyle = '#f4efe2'; x.beginPath(); x.ellipse(0, 0, 1.7, 2.1, 0, 0, TAU); x.fill();
+      x.fillStyle = '#c0492f'; x.beginPath(); x.ellipse(0, -1, 1.7, 1.1, 0, 0, TAU); x.fill();
+      x.fillStyle = '#403226'; x.beginPath(); x.arc(0, -1, .45, 0, TAU); x.fill();
+      out.float = { canvas: c, ppu, px: .5, py: .5 };
+    }
+    return out;
+  }
+
   function miscSprites(previewOnly = false) {
     if (previewOnly) return { fin: finSprite(4, false), finMoto: finSprite(4, true) };
     const s = { fin: finSprite(4, false), finMoto: finSprite(4, true), pellet: pelletSprite(), dot: dotSprite(), flake: flakeSprite(), streak: streakSprite(), ring: ringSprite(), petal: petalSprite() };
@@ -953,6 +1003,7 @@
     for (let d = 0; d < DRAGONFLIES.length; d++) { const t = dragonflySprites(d); s[`df${d}_wing`] = t.wing; s[`df${d}_body`] = t.body; }
     for (let v = 0; v < CRABS.length; v++) { const t = crabSprites(v); for (const k in t) s[`crab${v}_${k}`] = t[k]; }
     for (let v = 0; v < FROGS.length; v++) { const t = frogSprites(v); for (const k in t) s[`frog${v}_${k}`] = t[k]; }
+    const angler = anglerSprites(); for (const k in angler) s[`angler_${k}`] = angler[k];
     return s;
   }
   root.PondArt = { fishSprite, fishLayers, halfWidth, girthOf, miscSprites, originalLotusSprites, driftingSprites, valueNoise, TURTLE_COUNT: TURTLES.length, BUTTERFLY_COUNT: BUTTERFLIES.length, DRAGONFLY_COUNT: DRAGONFLIES.length, CRAB_COUNT: CRABS.length, FROG_COUNT: FROGS.length };
