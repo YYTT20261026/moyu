@@ -628,7 +628,7 @@
         fishThrash: 0, thrashPhase: rnd() * TAU,
         floatX: 0, floatY: 0, floatA: 1, floatLift: 0, lineA: 1, lineMode: 'float',
         floatDesign: ANGLER_FLOAT.slice(), habs: null,
-        rodAngle: 0, hatAngle: 0, events: 0, bite: false,
+        rodAngle: 0, hatAngle: 0, events: 0, bite: false, approachAngle: -.46,
         hookSpine: new Float32Array((BODY.segments + 1) * 2) });
     }
     begin(state, timer) {
@@ -657,6 +657,10 @@
       const caught = near[Math.floor(this.rnd() * Math.min(near.length, 4))];
       if (!caught) return false;
       this.caught = caught; this.caughtCell = fish.indexOf(caught);
+      // Remember which side this koi arrived from, so it works the bait from its own direction
+      // instead of every fish bunching up at one fixed spot below the float.
+      const ax = caught.x * scene.w - fx, ay = caught.y * scene.h - fy;
+      this.approachAngle = Math.hypot(ax, ay) > 22 * scene.scale ? Math.atan2(ay, ax) : (this.rnd() * TAU);
       this.caughtFrom = {
         x: caught.x, y: caught.y, angle: caught.angle, depth: caught.depth,
         v: caught.v, turn: caught.turn, thrust: caught.thrust, amp: caught.amp, phase: caught.phase,
@@ -733,7 +737,9 @@
             if (this.select(scene)) {
               // Not every interested koi actually takes the bait; most only nose it and leave.
               this.bite = this.rnd() < .45;
-              const from = [this.caughtFrom.x * scene.w, this.caughtFrom.y * scene.h], endX = this.fx - 38 * scale, endY = this.fy + 14 * scale;
+              const from = [this.caughtFrom.x * scene.w, this.caughtFrom.y * scene.h];
+              const endX = this.fx + Math.cos(this.approachAngle) * 38 * scale;
+              const endY = this.fy + Math.sin(this.approachAngle) * 38 * scale;
               const d = Math.hypot(from[0] - endX, from[1] - endY);
               this.begin('approach', clamp(d / (90 * scale), 1.2, 2.6));
             } else this.timer = 5 + this.rnd() * 7;
@@ -741,7 +747,8 @@
           break;
         case 'approach': {
           const q = smoothstep(0, 1, clamp(this.t / this.timer, 0, 1)), from = [this.caughtFrom.x * scene.w, this.caughtFrom.y * scene.h];
-          const endX = this.fx - 38 * scale, endY = this.fy + 14 * scale;
+          const endX = this.fx + Math.cos(this.approachAngle) * 38 * scale;
+          const endY = this.fy + Math.sin(this.approachAngle) * 38 * scale;
           this.fishX = from[0] + (endX - from[0]) * q; this.fishY = from[1] + (endY - from[1]) * q;
           this.fishHeading = Math.atan2(endY - from[1], endX - from[0]) + Math.sin(this.t * 7) * .06;
           this.fishWiggle = Math.sin(this.t * 7) * .04; this.fishThrash = .16; this.fishVisible = true;
@@ -758,9 +765,10 @@
           const toward = smoothstep(0, .40, local) * (1 - smoothstep(.54, .76, local));
           const pulse = Math.exp(-Math.pow((local - .47) / .085, 2));
           const baseFloatY = this.fy + Math.sin(this.bob) * 1.4 * scale;
-          // Resting spot matches the fight phase entry (-40,+20); the peck brings the snout
-          // within ~14px of the float, which is where the dip and splash actually happen.
-          const ax = Math.cos(Math.PI - .46), ay = Math.sin(Math.PI - .46);
+          // The probe axis points at the float from whichever side this koi came from, so the bait
+          // is worked from every direction rather than always from the south-west.
+          const aa = this.approachAngle;
+          const ax = Math.cos(aa), ay = Math.sin(aa);
           const restDist = 44.7 * scale;
           const dist = restDist + (14 * scale - restDist) * toward - pulse * 3 * scale;
           const sway = Math.sin(this.t * 6.2) * 2.6 * scale * (1 - pulse * .7);
@@ -769,7 +777,7 @@
           this.dip = pulse;
           this.floatX = this.fx - pulse * 3 * scale;
           this.floatY = baseFloatY + pulse * 12 * scale;
-          this.fishHeading = -.46 + Math.sin(this.t * 5.5) * .05 - pulse * .1;
+          this.fishHeading = aa + Math.PI + Math.sin(this.t * 5.5) * .05 - pulse * .1;
           this.fishWiggle = Math.sin(this.t * 6.5) * (.025 + .035 * toward) + pulse * .05;
           this.fishThrash = .12 + .1 * toward + pulse * .06;
           this.rodAngle = base + pulse * .05; this.fishVisible = true;
@@ -813,11 +821,17 @@
         }
         case 'fight': {
           const q = clamp(this.t / this.timer, 0, 1), wave = Math.sin(q * Math.PI * 4);
-          this.fishX = this.fx - 40 * scale - Math.sin(q * Math.PI * 2) * 65 * scale;
-          this.fishY = this.fy + 20 * scale + Math.sin(q * Math.PI * 3) * 20 * scale;
+          // Struggle outward along the same side the koi came from, swinging across that axis.
+          const aa = this.approachAngle, ax = Math.cos(aa), ay = Math.sin(aa);
+          const px = -Math.sin(aa), py = Math.cos(aa);
+          const radial = 40 * scale + Math.sin(q * Math.PI * 2) * 65 * scale;
+          const lateral = Math.sin(q * Math.PI * 3) * 20 * scale;
+          this.fishX = this.fx + ax * radial + px * lateral;
+          this.fishY = this.fy + ay * radial + py * lateral;
           this.floatX = this.fishX + 12 * scale; this.floatY = this.fishY - 9 * scale;
           this.dip = .7 + .25 * Math.abs(wave);
-          this.fishHeading = Math.atan2(Math.cos(q * Math.PI * 3) * 20, -Math.cos(q * Math.PI * 2) * 65) + Math.sin(this.t * 13.5) * .13;
+          const vr = Math.cos(q * Math.PI * 2), vl = Math.cos(q * Math.PI * 3);
+          this.fishHeading = Math.atan2(ay * vr + py * vl, ax * vr + px * vl) + Math.sin(this.t * 13.5) * .13;
           this.fishWiggle = Math.sin(this.t * 22) * .26 + Math.sin(this.t * 37) * .055;
           this.fishThrash = .88 + .12 * Math.abs(wave); this.fishVisible = true;
           this.rodAngle = base + .1 + wave * .08;
@@ -831,7 +845,8 @@
         }
         case 'reel': {
           const q = clamp(this.t / this.timer, 0, 1), e = smoothstep(0, 1, q);
-          const fromX = this.fx - 40 * scale, fromY = this.fy + 20 * scale;
+          const fromX = this.fx + Math.cos(this.approachAngle) * 40 * scale;
+          const fromY = this.fy + Math.sin(this.approachAngle) * 40 * scale;
           this.fishX = fromX + (hold[0] - fromX) * e; this.fishY = fromY + (hold[1] - fromY) * e;
           this.fishLift = Math.sin(Math.PI * q) * 70 * scale + smoothstep(.7, 1, q) * 25 * scale;
           this.fishHeading = Math.atan2(hold[1] - fromY, hold[0] - fromX) + Math.sin(this.t * 11) * .16;
