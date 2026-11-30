@@ -13,6 +13,14 @@ final class WallpaperWindow: NSWindow {
   override var canBecomeKey: Bool { true }
 }
 
+// The click catcher must never take focus or activate the app: canJoinAllApplications would make it
+// join the front app's Stage Manager group, so a click on it switches apps. An auxiliary window stays
+// out of that group, and refusing key status keeps AppKit from promoting the app on a click.
+final class ClickOverlayWindow: NSWindow {
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+}
+
 // Finder's desktop window lies over every screen above the wallpaper (it holds the desktop icons and
 // drag-selection), so the wallpaper itself never receives a click. This view fills a transparent window
 // just below ordinary app windows; while the cursor is over the pond's controls it catches the mouse and
@@ -86,7 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // layout, so switching spaces no longer rescales or reorders them.
   private static func pondCollectionBehavior() -> NSWindow.CollectionBehavior {
     var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-    if #available(macOS 13.0, *) { behavior.insert(.canJoinAllApplications) }
+    // canJoinAllApplications puts the window into the front app's Stage Manager group, so clicking
+    // the transparent catcher switches apps. auxiliary keeps it out of that group without joining.
+    if #available(macOS 13.0, *) { behavior.insert(.auxiliary) }
     return behavior
   }
   private var settingsWindow: NSWindow?
@@ -432,7 +442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       window.contentView = view
       window.orderFrontRegardless()
 
-      let overlay = NSWindow(contentRect: target.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+      let overlay = ClickOverlayWindow(contentRect: target.frame, styleMask: [.borderless], backing: .buffered, defer: false)
       overlay.isReleasedWhenClosed = false
       overlay.level = debug ? NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1) : Self.aboveDesktop
       overlay.collectionBehavior = Self.pondCollectionBehavior()
@@ -816,6 +826,12 @@ extension AppDelegate {
       check(pane.overlay.level.rawValue > Int(CGWindowLevelForKey(.desktopIconWindow)) && pane.overlay.level < .normal,
         "click catcher sits above Finder's desktop and icons, below app windows")
       check(pane.overlay.isVisible, "click catcher is on screen")
+      check(!pane.overlay.canBecomeKey && !pane.overlay.canBecomeMain,
+        "click catcher never takes key status or activates the app")
+      if #available(macOS 13.0, *) {
+        check(pane.overlay.collectionBehavior.contains(.auxiliary) && !pane.overlay.collectionBehavior.contains(.canJoinAllApplications),
+          "click catcher stays out of the front app's Stage Manager group")
+      }
       self.js(pane.webView, "return { feed: feedMode }") { s in feed0 = s["feed"] as? Bool }
       center("#feed-button") { p in
         self.pumpMouse(at: p)
