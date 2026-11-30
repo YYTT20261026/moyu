@@ -687,8 +687,10 @@
       if (!f) return;
       f.x = clamp(this.fishX / scene.w, .01, .99);
       f.y = clamp(this.fishY / scene.h, .01, .99);
+      // Face into the pond, away from the bank, so the habitat's boundary force helps rather than
+      // fights the swim. Otherwise a fish released beside the shore just stalls against the edge.
       f.angle = this.fishHeading;
-      f.v = .3 * (f.cruise || .4); f.thrust = .2; f.turn = 0;
+      f.v = .65 * (f.cruise || .4); f.thrust = .3; f.turn = 0;
       f.goal = null; f.goalTime = 0; f.flee = 0; f.fleeAngle = 0; f.rest = 0;
       f.depthGoal = .28 + this.rnd() * .3; f.depth = f.depthGoal;
     }
@@ -774,8 +776,9 @@
               this.begin('fight', 2.2); scene.drop(this.fishX, this.fishY, 13 * scale, .75);
               this.burst(scene, 8, 1, this.fishX, this.fishY);
             } else {
-              // Only sniffed the bait: swim off, keep the float calm, try another koi later.
-              this.begin('giveUp', 1.6);
+              // Only sniffed the bait: drift off unhurried, keep the float calm, try another koi later.
+              this.giveUpFrom = [this.fishX, this.fishY]; // lock the start so displacement cannot accumulate
+              this.begin('giveUp', 2.1);
             }
           }
           break;
@@ -783,12 +786,14 @@
         case 'giveUp': {
           const q = clamp(this.t / this.timer, 0, 1), e = smoothstep(0, 1, q);
           // Lose interest and amble off toward open water, then simply carry on on its own.
-          const from = [this.fishX, this.fishY];
+          // Interpolate from a fixed start locked on entry; reading fishX/fishY again here would
+          // re-aim every frame and make the koi shoot away.
+          const from = this.giveUpFrom || [this.fishX, this.fishY];
           const dx = from[0] - this.fx, dy = from[1] - this.fy, d = Math.hypot(dx, dy) || 1;
-          const to = [from[0] + dx / d * 70 * scale, from[1] + dy / d * 70 * scale];
-          this.fishX = from[0] + (to[0] - from[0]) * e; this.fishY = from[1] + (to[1] - from[1]) * e;
-          this.fishHeading = Math.atan2(dy, dx) + Math.sin(this.t * 7) * .08;
-          this.fishWiggle = Math.sin(this.t * 9) * .05; this.fishThrash = .16; this.fishVisible = true;
+          const dist = 46 * scale;
+          this.fishX = from[0] + dx / d * dist * e; this.fishY = from[1] + dy / d * dist * e;
+          this.fishHeading = Math.atan2(dy, dx) + Math.sin(this.t * 6) * .07;
+          this.fishWiggle = Math.sin(this.t * 8) * .05; this.fishThrash = .16; this.fishVisible = true;
           this.floatX = this.fx; this.floatY = this.fy + Math.sin(this.bob) * 1.4 * scale;
           this.rodAngle = base + Math.sin(this.bob * .7) * .008;
           if (this.t >= this.timer) {
@@ -849,18 +854,19 @@
           break;
         }
         case 'release': {
-          const q = clamp(this.t / this.timer, 0, 1);
-          // Drift off the bank into open water near the float, bending the path clear of the
-          // lower-right boulders. No swim-back to where it was caught: once it reaches open water
-          // it simply rejoins the pond's own swim loop.
-          const dest = [this.fx - 30 * scale, this.fy + 40 * scale];
-          const cp = [(hold[0] + dest[0]) * .5, Math.min(hold[1], dest[1]) - 24 * scale];
-          const e = smoothstep(0, 1, q), u = 1 - e;
-          this.fishX = u * u * hold[0] + 2 * u * e * cp[0] + e * e * dest[0];
-          this.fishY = u * u * hold[1] + 2 * u * e * cp[1] + e * e * dest[1];
-          this.fishHeading = Math.atan2(dest[1] - this.fishY, dest[0] - this.fishX) + Math.sin(this.t * 6) * .07;
-          this.fishWiggle = Math.sin(this.t * 8) * .05 * (1 - q * .4);
-          this.fishThrash = .14 + .06 * Math.sin(Math.PI * q);
+          const q = clamp(this.t / this.timer, 0, 1), e = smoothstep(0, 1, q);
+          // Unhook and set it free right here: the koi only wriggles free beside the angler, then
+          // the simulation takes over from this spot. No glide across the pond, no return to where
+          // it was hooked — from here it simply swims wherever it wants.
+          const dx = hold[0] - this.x, dy = hold[1] - this.y, d = Math.hypot(dx, dy) || 1;
+          // Slip just inside the open water beside the bank (~110 design px toward the pond centre,
+          // clear of the boulders) so the swim loop actually has room to carry the koi away.
+          const away = R.imageToScreen(1681, 920); // verified open water (margin ~110) in all four seasons
+          const bx = hold[0] + (away[0] - hold[0]) * e, by = hold[1] + (away[1] - hold[1]) * e;
+          this.fishX = bx; this.fishY = by;
+          this.fishHeading = Math.atan2(away[1] - hold[1], away[0] - hold[0]) + Math.sin(this.t * 7) * .1;
+          this.fishWiggle = Math.sin(this.t * 10) * .07 * (1 - q * .4);
+          this.fishThrash = .22 * (1 - q * .5);
           this.fishVisible = true;
           this.floatA = 0; this.lineA = 0;
           this.rodAngle = base + .35 + (base - (base + .35)) * smoothstep(0, 1, q);
