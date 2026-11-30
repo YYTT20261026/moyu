@@ -95,8 +95,8 @@ body.panel-scrim #panel{position:fixed;inset:0;margin:auto;z-index:31;height:fit
 }
 .weather-card {
   position:absolute;
-  right:var(--corner-right);
-  top:var(--corner-top);
+  right:var(--card-right,var(--corner-right));
+  top:var(--card-top,var(--corner-top));
   width:var(--card-w);
   /* Measured from the open face by app.js: a box cannot animate to "auto". */
   height:var(--card-h,300px);
@@ -109,6 +109,9 @@ body.panel-scrim #panel{position:fixed;inset:0;margin:auto;z-index:31;height:fit
   backdrop-filter:blur(10px);
   -webkit-backdrop-filter:blur(10px);
   transform-origin:100% 0;
+  /* The whole card is a drag handle; buttons keep their own pointer. */
+  cursor:grab;
+  touch-action:none;
   /* Both faces are clipped by the box while it changes shape, so nothing spills at the corners. */
   overflow:hidden;
   transition:
@@ -119,6 +122,9 @@ body.panel-scrim #panel{position:fixed;inset:0;margin:auto;z-index:31;height:fit
     box-shadow .46s var(--ease-grow),
     backdrop-filter 0s linear;
 }
+.weather-card.dragging {cursor:grabbing;transition:none!important}
+.weather-card button {cursor:pointer}
+.weather-card.dragging button {pointer-events:none}
 /* The open face: the card exactly as it was, padding and all, laid out at the full width so the
    words do not re-wrap while the box narrows. */
 .card-body {
@@ -275,8 +281,8 @@ body.panel-scrim #panel{position:fixed;inset:0;margin:auto;z-index:31;height:fit
 .weather-card.auto-fold .card-pill {animation:pill-arrive .5s var(--ease-grow) both}
 .card-tip {
   position:absolute;
-  top:calc(var(--corner-top) + var(--pill-h) + 10px);
-  right:var(--corner-right);
+  top:calc(var(--card-top,var(--corner-top)) + var(--pill-h) + 10px);
+  right:var(--card-right,var(--corner-right));
   padding:6px 11px;
   border-radius:9px;
   background:#f5f3e6e6;

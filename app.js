@@ -32,11 +32,15 @@ const icon=n=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]||
 function icons(root=document){root.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));}
 icons();
 let saved=null;try{saved=sanitizeSave(JSON.parse(localStorage.getItem('bichi-pond-v1')??localStorage.getItem('xitan-pond-v1')??localStorage.getItem('bitan-pond-v1')));}catch{}
-const defaults={season:'spring',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,names:false,chat:false,quality:'high',displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false};
+const defaults={season:'spring',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,names:false,chat:false,quality:'high',displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false,cardPos:null};
 const settings={...defaults};
 // Copy valid values from a stored settings object (this page's save, or one written by another window).
 function readSettings(src){for(const key of ['turtles','crabs','butterflies','names','chat','autoWeather','night','feedMode','sfx','water','weatherSound','soundOn'])if(typeof src[key]==='boolean')settings[key]=src[key];
   if(typeof src.cardCollapsed==='boolean')settings.cardCollapsed=src.cardCollapsed;
+  // Card position is a right/top offset in CSS px, kept in the shared save so every pane agrees.
+  const cp=src.cardPos;
+  if(cp&&Number.isFinite(cp.right)&&Number.isFinite(cp.top))settings.cardPos={right:clamp(cp.right,0,6000),top:clamp(cp.top,0,6000)};
+  else if(cp===null)settings.cardPos=null;
   if(PondAudio.MUSIC.includes(src.music))settings.music=src.music;if(PondAudio.WATERS.includes(src.waterType))settings.waterType=src.waterType;for(const key of ['volume','waterVol','weatherVol','musicVol','rainAmount','snowAmount'])if(Number.isFinite(src[key]))settings[key]=clamp(src[key],0,1);
   if(['sunny','cloudy','rain','snow'].includes(src.weather))settings.weather=src.weather;
   if(has(SEASONS,src.season))settings.season=src.season;
@@ -634,6 +638,60 @@ if('ResizeObserver' in window&&cardBody)new ResizeObserver(measureCard).observe(
 addEventListener('resize',measureCard,{passive:true});
 setCardCollapsed(settings.cardCollapsed);
 if(document.fonts?.ready)document.fonts.ready.then(measureCard).catch(()=>{});
+// The corner card can be dragged anywhere on the pond. Its top-right corner is kept as a right/top
+// offset so the fold still opens down and to the left, and the position rides along in the shared save.
+const pondRoot=$('#pond');
+function applyCardPos(){
+  if(!card||!pondRoot)return;
+  const p=settings.cardPos;
+  if(!p){pondRoot.style.removeProperty?.('--card-right');pondRoot.style.removeProperty?.('--card-top');return;}
+  const w=Math.max(card.offsetWidth||280,Number.parseFloat(getComputedStyle(pondRoot).getPropertyValue('--card-w'))||280);
+  const h=Math.max(card.offsetHeight||320,180);
+  pondRoot.style.setProperty('--card-right',`${Math.round(clamp(p.right,0,Math.max(0,innerWidth-w-4)))}px`);
+  pondRoot.style.setProperty('--card-top',`${Math.round(clamp(p.top,0,Math.max(0,innerHeight-h-4)))}px`);
+}
+function tellHostDrag(active){try{window.webkit?.messageHandlers?.pondUI?.postMessage(JSON.stringify({drag:!!active}));}catch{}}
+let cardDrag=null,cardDragClick=false;
+card?.addEventListener('pointerdown',e=>{
+  if(e.button!==0||panelMode||zen||document.querySelector('dialog[open]'))return;
+  const b=card.getBoundingClientRect();
+  cardDrag={id:e.pointerId,x:e.clientX,y:e.clientY,right:innerWidth-b.right,top:b.top,moved:false};
+  try{card.setPointerCapture(e.pointerId);}catch{}
+});
+card?.addEventListener('pointermove',e=>{
+  if(!cardDrag||e.pointerId!==cardDrag.id)return;
+  const dx=e.clientX-cardDrag.x,dy=e.clientY-cardDrag.y;
+  if(!cardDrag.moved&&Math.hypot(dx,dy)<7)return;
+  if(!cardDrag.moved){cardDrag.moved=true;card.classList.add('dragging');tellHostDrag(true);}
+  const w=Math.max(card.offsetWidth||280,Number.parseFloat(getComputedStyle(pondRoot).getPropertyValue('--card-w'))||280);
+  const h=Math.max(card.offsetHeight||320,180);
+  pondRoot.style.setProperty('--card-right',`${Math.round(clamp(cardDrag.right-dx,0,Math.max(0,innerWidth-w-4)))}px`);
+  pondRoot.style.setProperty('--card-top',`${Math.round(clamp(cardDrag.top+dy,0,Math.max(0,innerHeight-h-4)))}px`);
+  cardAwake();
+});
+function endCardDrag(e){
+  if(!cardDrag||(e&&e.pointerId!==cardDrag.id))return;
+  const moved=cardDrag.moved;cardDrag=null;
+  card.classList.remove('dragging');
+  if(moved){
+    // A drag must not also fire the button under the press.
+    cardDragClick=true;
+    const b=card.getBoundingClientRect();
+    settings.cardPos={right:Math.round(innerWidth-b.right),top:Math.round(b.top)};
+    persist();measureCard();
+    setTimeout(()=>{cardDragClick=false;},60);
+  }
+  tellHostDrag(false);
+}
+card?.addEventListener('pointerup',endCardDrag);
+card?.addEventListener('pointercancel',endCardDrag);
+card?.addEventListener('click',e=>{if(cardDragClick){e.stopPropagation();e.preventDefault();}},true);
+card?.addEventListener('dblclick',e=>{
+  if(e.target.closest('button'))return;
+  settings.cardPos=null;applyCardPos();persist();toast('卡片已回到右上角');
+});
+addEventListener('resize',()=>{applyCardPos();measureCard();},{passive:true});
+applyCardPos();
 $('#feed-button')?.addEventListener('click',()=>{setFeedMode(!feedMode);persist();toast(feedMode?'投喂已开启，轻点水面试试':'观鱼模式 · 轻点水面，鱼儿会受惊游开');});
 // The folded card carries the same reading as the open one, in the shortest form that still reads:
 // the temperature when a city is followed, the word for the weather when it is not.

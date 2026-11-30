@@ -50,6 +50,7 @@ final class Pane {
   let frame: NSRect
   var rects: [CGRect] = []  // the pond's controls, in screen coordinates
   var hot = false  // cursor over a control: the catcher takes the mouse
+  var dragging = false  // the card is being moved: keep the catcher taking the mouse off-control
   var modal = false  // a panel is open: the whole wallpaper is lifted above the icons and takes the keyboard
   init(window: WallpaperWindow, webView: WKWebView, overlay: NSWindow, catcher: ClickCatcher, frame: NSRect) {
     self.window = window; self.webView = webView; self.overlay = overlay; self.catcher = catcher; self.frame = frame
@@ -68,14 +69,31 @@ final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var wallpaper: [Pane] = []
   private var mouseMonitors: [Any] = []
+  // A desktop tap can be a plain feed, a double tap, or a held handful. The global monitor only sees
+  // press and release, so the timing is tracked here and forwarded to the page.
+  private var lastTapAt: TimeInterval = 0
+  private var lastTapPoint = NSPoint.zero
+  private var pointerDown = false
+  private var holdWork: DispatchWorkItem?
+  private var holdSent = false
+  private var holdPoint = NSPoint.zero
   // The wallpaper's own level, just above the desktop picture; and the level just below ordinary app windows,
   // above Finder's desktop, the icons and desktop widgets, for the click catcher and for a wallpaper with a panel open.
   static let wallpaperLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
   static let aboveDesktop = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
+  // Stage Manager animates ordinary windows (shrink/reorder) on every space switch. The pond is a
+  // system overlay, not a document window: these flags keep both full-screen WebViews out of that
+  // layout, so switching spaces no longer rescales or reorders them.
+  private static func pondCollectionBehavior() -> NSWindow.CollectionBehavior {
+    var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+    if #available(macOS 13.0, *) { behavior.insert(.canJoinAllApplications) }
+    return behavior
+  }
   private var settingsWindow: NSWindow?
   private var settingsView: WKWebView?
   private var statusItem: NSStatusItem?
   private var refresh: Timer?
+  private var spaceSwitchWork: DispatchWorkItem?
   private var screenSignature = ""
   // "single" = one pond on the menu-bar screen, "multi" = one per screen, "shared" = one across all screens.
   private var screenMode = UserDefaults.standard.string(forKey: "MoYuScreenMode") ?? "single"
@@ -104,15 +122,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Follow the cursor as it moves, so a control takes a click the moment the pointer reaches it.
     // (Watching mouse movement needs no special permission, unlike watching keys.)
     mouseMonitors = [
-      NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown]) { [weak self] event in
-        if event.type == .leftMouseDown { self?.handleDesktopClick(at: NSEvent.mouseLocation) }
-        else { self?.pumpMouse() }
+      NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp]) { [weak self] event in
+        switch event.type {
+        case .leftMouseDown:
+          self?.pointerDown = true
+          self?.handleDesktopClick(at: NSEvent.mouseLocation)
+        case .leftMouseUp:
+          self?.pointerDown = false
+          self?.holdWork?.cancel()
+          self?.holdWork = nil
+          self?.pumpMouse()
+        default:
+          self?.pumpMouse()
+        }
       } as Any,
-      NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] e in self?.pumpMouse(); return e } as Any,
+      NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp]) { [weak self] e in
+        if e.type == .leftMouseUp {
+          self?.pointerDown = false
+          self?.holdWork?.cancel()
+          self?.holdWork = nil
+        }
+        self?.pumpMouse(); return e
+      } as Any,
     ]
     NotificationCenter.default.addObserver(
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.requestWallpaperRebuildIfNeeded() }
+    // A Stage Manager switch runs a window-server animation. Polling WebKit for control rects during
+    // it makes the whole switch stutter, so the polling pauses until the transition has settled.
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.spaceDidChange() }
     // Nobody sees the pond while the displays sleep or another user is logged in: stop drawing it.
     let ws = NSWorkspace.shared.notificationCenter
     for (name, asleep) in [
@@ -140,6 +180,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   })()
   """
 
+  // Keep the rect polling in one place so a space switch can stop and restart it cleanly.
+  private func startRectPolling() {
+    refresh?.invalidate()
+    refresh = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+      self?.refreshRects()
+    }
+  }
+
+  private func spaceDidChange() {
+    refresh?.invalidate()
+    refresh = nil
+    spaceSwitchWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, !work.isCancelled else { return }
+      self.spaceSwitchWork = nil
+      self.refreshRects()
+      self.startRectPolling()
+    }
+    spaceSwitchWork = work
+    // The window-server animation outlasts the notification; one reading after it settles is enough.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: work)
+  }
+
   // Refresh the controls' positions a few times a second (and right after a click), so a panel opened
   // from the dock is lifted and ready for typing before the cursor gets there.
   private func refreshRects() {
@@ -166,7 +229,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // everywhere else clicks fall through to the desktop, its icons and widgets as usual.
   func pumpMouse(at mouse: NSPoint = NSEvent.mouseLocation) {
     for pane in wallpaper where !pane.modal {
-      let hot = pane.rects.contains { $0.contains(mouse) }
+      // A drag can carry the pointer off the card's reported rect; keep the catcher receiving the
+      // mouse until the page says the drag ended, or the card would stop following the pointer.
+      let hot = pane.dragging || pane.rects.contains { $0.contains(mouse) }
       guard hot != pane.hot else { continue }
       pane.hot = hot
       pane.overlay.ignoresMouseEvents = !hot
@@ -184,21 +249,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // observes it without consuming it, so Finder and the foreground application keep their normal click;
   // the pond receives the same point as a tap and decides whether it is water, a rock, or the bank.
   private func handleDesktopClick(at mouse: NSPoint) {
-    // The monitor also sees clicks inside other applications. Only Finder's desktop is a
-    // wallpaper surface; never turn a click in Chrome, an editor, or another app into fish food.
-    guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
-    // Finder being in front says nothing about the click: its folder windows (and the pond's own
-    // interactive window) lie over the wallpaper too. Only an uncovered strip of the desktop is a tap.
+    // Only an uncovered strip of the desktop is a tap. Requiring Finder to be frontmost used to
+    // swallow every tap after a Stage Manager switch: the window server keeps the last app active
+    // while the pointer is over the desktop, so the app that owns the click is not Finder.
     guard !windowCovers(mouse) else { return }
-    for pane in wallpaper where pane.frame.contains(mouse) && !pane.modal {
-      if pane.rects.contains(where: { $0.contains(mouse) }) { return }
-      let frame = pane.frame
-      let x = mouse.x - frame.minX, y = frame.maxY - mouse.y
+    guard let pane = wallpaper.first(where: { $0.frame.contains(mouse) && !$0.modal }) else { return }
+    guard !pane.rects.contains(where: { $0.contains(mouse) }) else { return }
+    let frame = pane.frame
+    let x = mouse.x - frame.minX, y = frame.maxY - mouse.y
+    let now = ProcessInfo.processInfo.systemUptime
+    let isDouble = now - lastTapAt < 0.34 && hypot(mouse.x - lastTapPoint.x, mouse.y - lastTapPoint.y) < 24
+    lastTapAt = now; lastTapPoint = mouse
+    if isDouble {
+      holdWork?.cancel(); holdWork = nil
       pane.webView.callAsyncJavaScript(
-        "window.pondTap && pondTap(x, y)", arguments: ["x": x, "y": y], in: nil, in: .page,
+        "window.pondDoubleTap && pondDoubleTap(x, y)", arguments: ["x": x, "y": y], in: nil, in: .page,
         completionHandler: nil)
       return
     }
+    pane.webView.callAsyncJavaScript(
+      "window.pondTap && pondTap(x, y)", arguments: ["x": x, "y": y], in: nil, in: .page,
+      completionHandler: nil)
+    // Holding still on the water scatters a handful; the page handles the visual and the sound.
+    holdSent = false
+    holdPoint = mouse
+    holdWork?.cancel()
+    let work = DispatchWorkItem { [weak self, weak pane] in
+      guard let self, let pane, !work.isCancelled, self.pointerDown, !self.holdSent,
+        self.holdPoint == mouse, !pane.modal else { return }
+      self.holdSent = true
+      pane.webView.callAsyncJavaScript(
+        "window.pondHold && pondHold(x, y)", arguments: ["x": x, "y": y], in: nil, in: .page,
+        completionHandler: nil)
+    }
+    holdWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.52, execute: work)
   }
 
   /// True when a window lies under this screen point, so the click belongs to that window and not to the
@@ -211,12 +296,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard let list = windows as? [[String: Any]] else { return false }
     // CGWindow bounds measure from the top-left of the main screen, AppKit points from its bottom-left.
     let p = CGPoint(x: point.x, y: top - point.y)
-    let ours = Set(wallpaper.flatMap { [$0.window.windowNumber, $0.overlay.windowNumber] })
+    var ours = Set(wallpaper.flatMap { [$0.window.windowNumber, $0.overlay.windowNumber] })
+    if let interactive = settingsWindow { ours.insert(interactive.windowNumber) }
+    let ourPID = ProcessInfo.processInfo.processIdentifier
+    let systemOwners: Set<String> = ["WindowServer", "Dock", "ControlCenter", "NotificationCenter", "SystemUIServer"]
     for info in list {
       if ours.contains((info[kCGWindowNumber as String] as? NSNumber)?.intValue ?? -1) { continue }
       guard ((info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1) >= 0 else { continue }
+      // Stage Manager's thumbnail copies and system chrome are not windows a pond tap can fall
+      // through to. Count only real app windows with a live owner and a meaningful size.
+      let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.intValue ?? 0
+      guard pid > 0, pid != ourPID else { continue }
+      let owner = info[kCGWindowOwnerName as String] as? String ?? ""
+      guard !systemOwners.contains(owner) else { continue }
       guard let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-        let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+        rect.width > 40, rect.height > 40
       else { continue }
       if rect.contains(p) { return true }
     }
@@ -250,11 +345,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     max(0, screen.visibleFrame.minY - screen.frame.minY)
   }
 
+  // WebKit drops requestAnimationFrame to about 1 Hz when it decides the view is occluded. The pond
+  // lives on the desktop layer, so under Stage Manager the active app's windows cover it and WebKit
+  // wrongly treats it as hidden — the pond then stutters while another app is in front. Opt the
+  // wallpaper views out of that heuristic; the app already handles visibility itself via applyPause.
+  private func disableOcclusionThrottling(_ view: WKWebView) {
+    if #available(macOS 14.0, *) { view.configuration.preferences.inactiveSchedulingPolicy = .none }
+    let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+    if view.responds(to: selector) {
+      _ = view.perform(selector, with: false)
+    } else if view.responds(to: NSSelectorFromString("windowOcclusionDetectionEnabled")) {
+      view.setValue(false, forKey: "windowOcclusionDetectionEnabled")
+    }
+  }
+
   private func newWebView(dockInset: CGFloat = 0) -> WKWebView {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .default()
     config.applicationNameForUserAgent = "BichiKoiPond/1.1"
     config.userContentController.add(WeakScriptHandler(self), name: "pond")
+    config.userContentController.add(WeakScriptHandler(self), name: "pondUI")
     if dockInset > 0 {
       let source = "document.documentElement.style.setProperty('--dock-inset','\(Int(dockInset))px');"
       config.userContentController.addUserScript(
@@ -262,6 +372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     let view = WKWebView(frame: .zero, configuration: config)
     view.setValue(false, forKey: "drawsBackground")
+    disableOcclusionThrottling(view)
     view.navigationDelegate = self
     view.loadFileURL(indexURL, allowingReadAccessTo: Bundle.main.resourceURL ?? indexURL)
     return view
@@ -270,6 +381,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func rebuildWallpaper() {
     rebuildWork?.cancel()
     rebuildWork = nil
+    spaceSwitchWork?.cancel()
+    spaceSwitchWork = nil
     screenSignature = Self.currentScreenSignature()
     refresh?.invalidate()
     for pane in wallpaper { pane.overlay.close(); pane.window.close() }
@@ -294,7 +407,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let window = WallpaperWindow(contentRect: target.frame, styleMask: [.borderless], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
       window.level = debug ? .floating : Self.wallpaperLevel
-      window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+      window.collectionBehavior = Self.pondCollectionBehavior()
+      window.animationBehavior = .none
       window.isOpaque = true
       window.backgroundColor = .black
       window.hasShadow = false
@@ -307,7 +421,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let overlay = NSWindow(contentRect: target.frame, styleMask: [.borderless], backing: .buffered, defer: false)
       overlay.isReleasedWhenClosed = false
       overlay.level = debug ? NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1) : Self.aboveDesktop
-      overlay.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+      overlay.collectionBehavior = Self.pondCollectionBehavior()
+      overlay.animationBehavior = .none
       overlay.isOpaque = false
       // All but invisible; a window needs some coverage for the window server to route clicks to it.
       overlay.backgroundColor = NSColor(white: 0, alpha: 0.002)
@@ -324,9 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       overlay.orderFrontRegardless()
       wallpaper.append(Pane(window: window, webView: view, overlay: overlay, catcher: catcher, frame: target.frame))
     }
-    refresh = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-      self?.refreshRects()
-    }
+    startRectPolling()
   }
 
   private static func currentScreenSignature() -> String {
@@ -544,6 +657,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 extension AppDelegate: WKScriptMessageHandler {
   // A page saved the pond: hand the same save to every other page, and note the weather for the menu.
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    if message.name == "pondUI" {
+      guard let pane = wallpaper.first(where: { $0.webView === message.webView }),
+        let info = message.body as? String,
+        let data = info.data(using: .utf8),
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+      else { return }
+      let active = obj["drag"] as? Bool ?? false
+      pane.dragging = active
+      if active {
+        pane.overlay.ignoresMouseEvents = false
+      } else {
+        pane.hot = false
+        refreshRects()
+      }
+      return
+    }
     guard message.name == "pond", let json = message.body as? String else { return }
     let sender = message.webView
     for view in allViews where view !== sender {
