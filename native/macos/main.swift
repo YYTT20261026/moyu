@@ -192,7 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     refresh?.invalidate()
     refresh = nil
     spaceSwitchWork?.cancel()
-    let work = DispatchWorkItem { [weak self] in
+    var work: DispatchWorkItem!
+    work = DispatchWorkItem { [weak self] in
       guard let self, !work.isCancelled else { return }
       self.spaceSwitchWork = nil
       self.refreshRects()
@@ -274,16 +275,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     holdSent = false
     holdPoint = mouse
     holdWork?.cancel()
-    let work = DispatchWorkItem { [weak self, weak pane] in
-      guard let self, let pane, !work.isCancelled, self.pointerDown, !self.holdSent,
+    var hold: DispatchWorkItem!
+    hold = DispatchWorkItem { [weak self, weak pane] in
+      guard let self, let pane, !hold.isCancelled, self.pointerDown, !self.holdSent,
         self.holdPoint == mouse, !pane.modal else { return }
       self.holdSent = true
       pane.webView.callAsyncJavaScript(
         "window.pondHold && pondHold(x, y)", arguments: ["x": x, "y": y], in: nil, in: .page,
         completionHandler: nil)
     }
-    holdWork = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.52, execute: work)
+    holdWork = hold
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.52, execute: hold)
   }
 
   /// True when a window lies under this screen point, so the click belongs to that window and not to the
