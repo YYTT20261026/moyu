@@ -32,7 +32,12 @@ function originalPolygonSample(points, x, y) {
   return { distance: 0, nx: nx * (side ? 1 : -1), ny: ny * (side ? 1 : -1) };
 }
 function originalSample(habitat, x, y) {
-  let best = originalPolygonSample(habitat.water, x, y);
+  // A pond may be several pools: take the most favourable one, matching PondHabitat.sample.
+  let best = originalPolygonSample(habitat.waters[0], x, y);
+  for (let i = 1; i < habitat.waters.length; i++) {
+    const p = originalPolygonSample(habitat.waters[i], x, y);
+    if (p.distance > best.distance) best = p;
+  }
   for (const rock of habitat.rocks) {
     const p = originalPolygonSample(rock, x, y);
     p.distance = -p.distance; p.nx = -p.nx; p.ny = -p.ny;
@@ -49,7 +54,7 @@ test('复用采样对象仍逐值等于原精确多边形算法，公开返回�
   const rnd = randomSeed(101), out = {};
   for (const map of Object.values(core.POND_MAPS)) {
     const habitat = new PondHabitat(1000, 700, (x, y) => [x * .5 - 30, y * .5 - 10], map);
-    const points = [[0, 0], [1000, 700], [-5, 200], [300, 705], ...habitat.water, ...habitat.rocks.flat()];
+    const points = [[0, 0], [1000, 700], [-5, 200], [300, 705], ...habitat.waters.flat(), ...habitat.rocks.flat()];
     for (let i = 0; i < 300; i++) points.push([rnd() * 1100 - 50, rnd() * 800 - 50]);
     for (const [x, y] of points) {
       for (const offset of [0, 1e-8, -1e-8]) {

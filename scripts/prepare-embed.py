@@ -24,6 +24,7 @@ NAMES = {
     "summer": "pond-summer-runtime.png",
     "autumn": "pond-autumn-runtime.png",
     "winter": "pond-winter-runtime.png",
+    "dragon": "pond-dragon-runtime.png",
 }
 
 images = {}

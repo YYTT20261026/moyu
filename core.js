@@ -130,13 +130,25 @@
       [1457,745],[1435,719],[1420,687]],
       [[1634,720],[1660,701],[1688,702],[1716,715],[1737,736],
        [1751,765],[1758,796],[1751,826],[1733,850],[1708,864],
-       [1681,868],[1654,855],[1631,834],[1616,807],[1610,776],[1618,746]]])
+       [1681,868],[1654,855],[1631,834],[1616,807],[1610,776],[1618,746]]]),
+    // Dragon Gate scene: the paved terraces split the water into pools; all open water is swimmable.
+    dragon: (() => {
+      // Traced from the painted banks; design space 2560x1440, rescaled to the 2048x1152 map guide.
+      const waters = [
+      [[0,700],[90,680],[170,700],[250,740],[330,790],[400,850],[469,920],[563,1010],[703,1080],[844,1050],[984,1020],[1102,930],[1172,820],[1242,703],[1313,621],[1383,563],[1441,586],[1453,703],[1430,844],[1406,984],[1383,1125],[1360,1220],[1340,1320],[1330,1440],[0,1440]],
+      [[1071,484],[1232,465],[1422,477],[1480,510],[1478,640],[1462,740],[1400,812],[1292,868],[1185,832],[1102,782],[1062,690],[1055,580]],
+      [[2100,540],[2230,530],[2360,550],[2450,605],[2490,680],[2470,750],[2370,780],[2240,760],[2140,700],[2085,620]],
+      [[2020,730],[2170,750],[2330,800],[2420,890],[2440,990],[2350,1050],[2190,1030],[2050,950],[1990,845]]
+      ].map(poly => poly.map(([x, y]) => mapPoint([x * 0.8, y * 0.8])));
+      return { width: DESIGN_SPACE.width, height: DESIGN_SPACE.height, waters, rocks: [] };
+    })(),
   };
   const SEASONS = {
     spring:{name:'春',title:'春暖花开',image:'assets/pond-runtime.png',thumbnail:'assets/pond-spring-thumb.jpg',weather:'sunny'},
     summer:{name:'夏',title:'绿荫盛夏',image:'assets/pond-summer-runtime.png',thumbnail:'assets/pond-summer-thumb.jpg',weather:'sunny'},
     autumn:{name:'秋',title:'枫染清池',image:'assets/pond-autumn-runtime.png',thumbnail:'assets/pond-autumn-thumb.jpg',weather:'sunny'},
-    winter:{name:'冬',title:'白雪映池',image:'assets/pond-winter-runtime.png',thumbnail:'assets/pond-winter-thumb.jpg',weather:'snow'}
+    winter:{name:'冬',title:'白雪映池',image:'assets/pond-winter-runtime.png',thumbnail:'assets/pond-winter-thumb.jpg',weather:'snow'},
+    dragon:{name:'龙',title:'鱼跃龙门',image:'assets/pond-dragon-runtime.png',thumbnail:'assets/pond-dragon-thumb.jpg',weather:'sunny'}
   };
   function polygonSample(points,x,y,out) {
     let inside=false,best=Infinity,qx=0,qy=0,ex=0,ey=0;
@@ -163,11 +175,19 @@
     constructor(width,height,imageToScreen,map=POND_MAP) {
       this.width=width;this.height=height;
       const transform=points=>points.map(([u,v])=>imageToScreen(u*map.width,v*map.height));
-      this.water=transform(map.water);this.rocks=map.rocks.map(transform);
-      this.rockSample={};this.containsSample={};this.projectSample={};
+      // A pond can be one sheet of water or several pools split by stone; `waters` is the union.
+      this.waters=(map.waters||[map.water]).map(transform);
+      this.water=this.waters[0]; // back-compat: the primary shoreline
+      this.rocks=map.rocks.map(transform);
+      this.rockSample={};this.containsSample={};this.projectSample={};this.waterSample={};
     }
     sample(x,y,out={}) {
-      polygonSample(this.water,x,y,out);
+      // Take the most favourable water body: inside any pool counts as water.
+      polygonSample(this.waters[0],x,y,out);
+      for(let i=1;i<this.waters.length;i++){
+        const p=polygonSample(this.waters[i],x,y,this.waterSample);
+        if(p.distance>out.distance){out.distance=p.distance;out.nx=p.nx;out.ny=p.ny;}
+      }
       for(const rock of this.rocks){const p=polygonSample(rock,x,y,this.rockSample);p.distance=-p.distance;p.nx=-p.nx;p.ny=-p.ny;if(p.distance<out.distance){out.distance=p.distance;out.nx=p.nx;out.ny=p.ny;}}
       if(x<out.distance){out.distance=x;out.nx=1;out.ny=0;}
       if(this.width-x<out.distance){out.distance=this.width-x;out.nx=-1;out.ny=0;}
@@ -636,8 +656,10 @@
     for(const season of Object.keys(SEASONS)) {
       const map=maps[season];
       if(!map||map.width!==DESIGN_SPACE.width||map.height!==DESIGN_SPACE.height) throw Error(`invalid ${season} pond design space`);
-      if(!Array.isArray(map.water)||map.water.length<8) throw Error(`invalid ${season} shoreline`);
-      for(const polygon of [map.water,...map.rocks]) {
+      // A pond is one shoreline, or several pools split by stone (`waters`).
+      const waters=map.waters||[map.water];
+      if(!Array.isArray(waters)||!waters.length) throw Error(`invalid ${season} shoreline`);
+      for(const polygon of [...waters,...map.rocks]) {
         if(!Array.isArray(polygon)||polygon.length<3) throw Error(`invalid ${season} boundary polygon`);
         for(const point of polygon) if(!Array.isArray(point)||point.length!==2||point.some(v=>!Number.isFinite(v)||v<0||v>1)) throw Error(`invalid ${season} boundary coordinate`);
       }

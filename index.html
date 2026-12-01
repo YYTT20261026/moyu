@@ -33,6 +33,10 @@
     <div class="pond-bed" aria-hidden="true"></div>
     <div class="water-tint" aria-hidden="true"></div>
     <canvas id="world" tabindex="0" aria-label="交互池塘：点击水面投喂锦鲤，按空格在中央投喂"></canvas>
+    <!-- The Dragon Gate scene runs on its own looping footage: real falling water and swimming koi.
+         Shown only for that scene; the interactive canvas keeps every other season. -->
+    <video class="dragon-video" id="dragon-video" muted loop playsinline preload="metadata"
+           src="assets/dragon-scene.mp4" aria-hidden="true"></video>
     <div class="vignette" aria-hidden="true"></div>
     <canvas id="labels" aria-hidden="true"></canvas>
     <aside class="weather-card ui" aria-label="池塘显示与控制">

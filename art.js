@@ -985,6 +985,61 @@
     return out;
   }
 
+  // A sheet of falling water, painted once and reused at every waterfall. Narrow at the lip, spreading
+  // as it drops, with bright vertical threads and a feathered edge so it blends into the painting.
+  function waterfallSheetSprites(ppu = 2) {
+    const out = {};
+    const W = 180, H = 380, c = canvas(W * ppu, H * ppu), x = c.getContext('2d');
+    x.scale(ppu, ppu);
+    const cx = W / 2, half = 66, spread = 20;
+    x.save();
+    x.beginPath();
+    x.moveTo(cx - half, 0);
+    x.quadraticCurveTo(cx - half - spread, H * .55, cx - half - spread - 6, H);
+    x.lineTo(cx + half + spread + 6, H);
+    x.quadraticCurveTo(cx + half + spread, H * .55, cx + half, 0);
+    x.closePath();
+    x.clip();
+    const g = x.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, 'rgba(255,255,255,.62)');
+    g.addColorStop(.18, 'rgba(244,252,251,.78)');
+    g.addColorStop(.62, 'rgba(236,249,247,.70)');
+    g.addColorStop(.9, 'rgba(250,254,253,.55)');
+    g.addColorStop(1, 'rgba(255,255,255,.28)');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+    x.lineCap = 'round';
+    for (let i = 0; i < 16; i++) {
+      const px = cx - half + (i / 15) * half * 2 + (i % 2 ? 5 : -5);
+      x.strokeStyle = 'rgba(255,255,255,' + (.28 + (i % 3) * .12).toFixed(2) + ')';
+      x.lineWidth = .7 + (i % 4) * .55;
+      x.beginPath();
+      x.moveTo(px, 6 + (i % 5) * 9);
+      x.bezierCurveTo(px + 5, H * .36, px - 6, H * .68, px + (i - 8) * 1.6, H - 4);
+      x.stroke();
+    }
+    for (let i = 0; i < 6; i++) {
+      const px = cx - half + (i + .5) * half * 2 / 6;
+      x.strokeStyle = 'rgba(150,196,194,.22)';
+      x.lineWidth = 5 + (i % 3) * 3;
+      x.beginPath();
+      x.moveTo(px, 10);
+      x.quadraticCurveTo(px - 6, H * .5, px - 10 + i * 2, H - 8);
+      x.stroke();
+    }
+    x.restore();
+    x.fillStyle = 'rgba(255,255,255,.5)';
+    for (let i = 0; i < 22; i++) {
+      const t = i / 22, yy = t * H, sp = half + spread * t;
+      for (const sg of [-1, 1]) {
+        x.beginPath();
+        x.ellipse(cx + sg * (sp + 2), yy, 2.4 + (i % 3), 4 + (i % 4) * 2, sg * .25, 0, TAU);
+        x.fill();
+      }
+    }
+    out.sheet = { canvas: c, ppu, px: .5, py: 0 };
+    return out;
+  }
+
   function miscSprites(previewOnly = false) {
     if (previewOnly) return { fin: finSprite(4, false), finMoto: finSprite(4, true) };
     const s = { fin: finSprite(4, false), finMoto: finSprite(4, true), pellet: pelletSprite(), dot: dotSprite(), flake: flakeSprite(), streak: streakSprite(), ring: ringSprite(), petal: petalSprite() };
@@ -995,6 +1050,7 @@
     for (let v = 0; v < CRABS.length; v++) { const t = crabSprites(v); for (const k in t) s[`crab${v}_${k}`] = t[k]; }
     for (let v = 0; v < FROGS.length; v++) { const t = frogSprites(v); for (const k in t) s[`frog${v}_${k}`] = t[k]; }
     const angler = anglerSprites(); for (const k in angler) s[`angler_${k}`] = angler[k];
+    const sheet = waterfallSheetSprites(); for (const k in sheet) s[`fall_${k}`] = sheet[k];
     return s;
   }
   root.PondArt = { fishSprite, fishLayers, halfWidth, girthOf, miscSprites, originalLotusSprites, driftingSprites, valueNoise, TURTLE_COUNT: TURTLES.length, BUTTERFLY_COUNT: BUTTERFLIES.length, DRAGONFLY_COUNT: DRAGONFLIES.length, CRAB_COUNT: CRABS.length, FROG_COUNT: FROGS.length };

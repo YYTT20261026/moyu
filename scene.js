@@ -26,7 +26,8 @@
     spring:FLOATERS,
     summer:[[100,360,107,'r',122],[983,96,95,'r',105],[1261,107,92,'r',116],[1665,718,115,'r',75],[1056,1135,84,'r',60]],
     autumn:[[135,338,116,'r',101],[981,107,103,'r',103],[1263,110,94,'r',112],[1562,752,126,'r',74],[1123,1133,74,'r',43]],
-    winter:[[98,318,102,'r',109],[981,105,96,'r',105],[1253,105,92,'r',114],[1596,712,138,'r',102],[1123,1135,93,'r',58]]
+    winter:[[98,318,102,'r',109],[981,105,96,'r',105],[1253,105,92,'r',114],[1596,712,138,'r',102],[1123,1135,93,'r',58]],
+    dragon:[]
   };
   for(const season of ['summer','autumn','winter'])seasonalFloaters[season]=seasonalFloaters[season].map(([x,y,rx,kind,ry=rx])=>[x*1.25,y*1.25,rx*1.25,kind,ry*1.25]);
   // A small lotus patch in the lower-left water, following the plant's annual cycle.
@@ -35,7 +36,8 @@
     spring: [['lotusLeaf',-52,10,.54,-.4],['lotusLeaf',0,28,.7,.35],['lotusLeaf',45,-9,.46,-.9],['lotusLeaf',-10,-25,.35,.8]],
     summer: [['lotusLeaf',-65,13,.9,-.4],['lotusLeaf',4,35,1,.35],['lotusLeaf',65,7,.88,-.8],['lotusLeaf',4,-29,.82,.8],['lotusLeaf',-41,-32,.65,-1],['lotusFlower',-13,18,.82,.12],['lotusBud',58,-4,.75,.3]],
     autumn: [['lotusYellowLeaf',-57,17,.9,-.4],['lotusYellowLeaf',13,33,.88,.35],['lotusDryLeaf',60,4,.7,-.8],['lotusPod',-15,-4,.86,-.14],['lotusPod',47,-19,.64,.25]],
-    winter: [['lotusDryLeaf',-53,25,.7,-.4],['lotusDryLeaf',32,32,.54,.4],['lotusStem',-22,25,.95,-.1],['lotusStem',55,22,.73,.2],['lotusDryPod',-24,7,.74,-.22],['lotusDryPod',35,9,.62,.18]]
+    winter: [['lotusDryLeaf',-53,25,.7,-.4],['lotusDryLeaf',32,32,.54,.4],['lotusStem',-22,25,.95,-.1],['lotusStem',55,22,.73,.2],['lotusDryPod',-24,7,.74,-.22],['lotusDryPod',35,9,.62,.18]],
+    dragon: []
   };
   // Seconds the summer bud takes to open into a second flower: slow enough to read as a lotus
   // opening, not as a sprite swap.
@@ -49,10 +51,11 @@
     spring: { butterflies: [0, 1], dragonflies: [0], fireflies: 0 },
     summer: { butterflies: [0, 1, 2], dragonflies: [0, 1], fireflies: 60 },
     autumn: { butterflies: [1], dragonflies: [0], fireflies: 0 },
-    winter: { butterflies: [], dragonflies: [], fireflies: 0 }
+    winter: { butterflies: [], dragonflies: [], fireflies: 0 },
+    dragon: { butterflies: [], dragonflies: [], fireflies: 0 }
   };
   // Frogs have been retired from the pond; the sprite code stays for the atlas tests.
-  const SEASONAL_FROGS = { spring: 0, summer: 0, autumn: 0, winter: 0 };
+  const SEASONAL_FROGS = { spring: 0, summer: 0, autumn: 0, winter: 0, dragon: 0 };
   function floaterDefinitions(season) {
     const drifters = root.POND_DRIFTERS?.[season] || [];
     return (seasonalFloaters[season] || FLOATERS).filter(f => f[3] !== 'f' || f[2] > 25 || !drifters.some(d => Math.hypot(d.ix-f[0],d.iy-f[1]) < Math.max(d.w,d.h)));
@@ -88,7 +91,7 @@
     // Preserve its original pixels instead of refracting water over the rocks.
     const path=points=>{ctx.beginPath();points.forEach(([u,v],i)=>i?ctx.lineTo(u*c.width,v*c.height):ctx.moveTo(u*c.width,v*c.height));ctx.closePath();};
     ctx.fillStyle='rgb(255,0,0)';ctx.fillRect(0,0,c.width,c.height);
-    ctx.globalCompositeOperation='destination-out';path(map.water);ctx.fill();
+    ctx.globalCompositeOperation='destination-out';for(const w of (map.waters||[map.water])){path(w);ctx.fill();}
     ctx.globalCompositeOperation='source-over';
     for(const rock of map.rocks){path(rock);ctx.fill();}
     for (const f of defs) {
@@ -706,7 +709,7 @@
       updateSpine(f, f.size * scene.sim.scale, scene.w, scene.h);
     }
     update(dt, R, scene, settings) {
-      const out = settings.angler !== false && settings.weather !== 'snow';
+      const out = settings.angler !== false && settings.weather !== 'snow' && scene.season !== 'dragon';
       this.alpha = Math.min(1, Math.max(0, this.alpha + dt * (out ? .8 : -1.2)));
       [this.x, this.y] = R.imageToScreen(...ANGLER_SEAT);
       [this.fx, this.fy] = R.imageToScreen(...this.floatDesign);
@@ -1040,6 +1043,187 @@
     }
   }
 
+  // Falling water and a leaping koi for the Dragon Gate painting. The still art carries the rocks,
+  // terraces and gate; this adds the motion: threads running down every waterfall and, now and then,
+  // a koi bursting out of the foam in front of the gate.
+  const DRAGON_FALLS = [
+    { cx: 1219, top: -20, bot: 392, w: 150 },  // the tall fall left of the gate
+    { cx: 2052, top: 210, bot: 452, w: 96 },   // the fall beside the right pier
+    { cx: 1178, top: 686, bot: 950, w: 124 },  // the middle fall by the bridge
+    { cx: 2158, top: 1112, bot: 1444, w: 140 },// the culvert at lower right
+  ];
+  const DRAGON_LEAP = { from: [1326, 792], peak: [1502, 468], to: [1384, 828] };
+  class DragonScenery {
+    constructor(rnd) {
+      Object.assign(this, {
+        rnd, flow: [], flowT: 0, state: 'idle', timer: 7 + rnd() * 9, t: 0,
+        fish: null, fishCell: -1, lastFish: null, from: null, events: 0,
+        fishX: 0, fishY: 0, fishLift: 0, fishHeading: 0, fishWiggle: 0, fishThrash: 0,
+        fishVisible: false, thrashPhase: rnd() * TAU,
+        spine: new Float32Array((BODY.segments + 1) * 2)
+      });
+    }
+    begin(state, timer) { this.state = state; this.t = 0; this.timer = timer; this.events = 0; }
+    select(scene) {
+      const fish = scene.sim.fish;
+      const from = scene.R.imageToScreen(...DRAGON_LEAP.from);
+      const pool = fish.filter(f => f !== this.lastFish
+        && Math.hypot(f.x * scene.w - from[0], f.y * scene.h - from[1]) < 520 * scene.scale);
+      if (!pool.length) return false;
+      const caught = pool[Math.floor(this.rnd() * pool.length)];
+      if (!caught) return false;
+      this.fish = caught; this.fishCell = fish.indexOf(caught);
+      this.from = { x: caught.x, y: caught.y, angle: caught.angle, depth: caught.depth,
+        v: caught.v, turn: caught.turn, thrust: caught.thrust, amp: caught.amp, phase: caught.phase,
+        goal: caught.goal, goalTime: caught.goalTime, flee: caught.flee, fleeAngle: caught.fleeAngle,
+        depthGoal: caught.depthGoal, rest: caught.rest,
+        spineX: caught.spineX, spineY: caught.spineY, spineSeg: caught.spineSeg,
+        screen: [caught.x * scene.w, caught.y * scene.h] };
+      return true;
+    }
+    settle(scene) {
+      const f = this.fish;
+      if (!f) return;
+      f.angle = this.fishHeading;
+      const nose = BODY.nose * f.size * scene.sim.scale;
+      f.x = clamp((this.fishX - Math.cos(f.angle) * nose) / scene.w, .01, .99);
+      f.y = clamp((this.fishY - Math.sin(f.angle) * nose) / scene.h, .01, .99);
+      f.v = .65 * (f.cruise || .4); f.thrust = .3; f.turn = 0;
+      f.goal = null; f.goalTime = 0; f.flee = 0; f.fleeAngle = 0; f.rest = 0;
+      f.depthGoal = .3 + this.rnd() * .3; f.depth = f.depthGoal;
+      updateSpine(f, f.size * scene.sim.scale, scene.w, scene.h);
+    }
+    update(dt, R, scene, settings) {
+      const scale = scene.scale;
+      this.t += dt;
+      // Waterfall threads: spawn at each fall's lip, run down to its foot.
+      this.flowT += dt;
+      if (this.flow.length < 90 && this.flowT > .012) {
+        this.flowT = 0;
+        const fall = DRAGON_FALLS[Math.floor(this.rnd() * DRAGON_FALLS.length)];
+        const [sx, sy] = R.imageToScreen(fall.cx, fall.top);
+        this.flow.push({
+          x: sx + (this.rnd() - .5) * fall.w * .92 * scale, y: sy + this.rnd() * 40 * scale,
+          fall, age: 0, life: .55 + this.rnd() * .45,
+          sp: (300 + this.rnd() * 240) * scale, len: 6 + this.rnd() * 20,
+          a: .4 + this.rnd() * .45
+        });
+      }
+      for (let i = this.flow.length - 1; i >= 0; i--) {
+        const p = this.flow[i]; p.age += dt; p.y += p.sp * dt;
+        const bot = R.imageToScreen(p.fall.cx, p.fall.bot)[1];
+        if (p.age > p.life || p.y > bot) this.flow.splice(i, 1);
+      }
+      switch (this.state) {
+        case 'idle':
+          this.timer -= dt;
+          if (this.timer <= 0) { if (this.select(scene)) this.begin('approach', 2.2); else this.timer = 4 + this.rnd() * 5; }
+          break;
+        case 'approach': {
+          const q = clamp(this.t / this.timer, 0, 1), e = smoothstep(0, 1, q);
+          const to = R.imageToScreen(...DRAGON_LEAP.from);
+          const from = this.from.screen;
+          this.fishX = from[0] + (to[0] - from[0]) * e;
+          this.fishY = from[1] + (to[1] - from[1]) * e;
+          this.fishHeading = Math.atan2(to[1] - from[1], to[0] - from[0]) + Math.sin(this.t * 6) * .1;
+          this.fishWiggle = Math.sin(this.t * 8) * .05;
+          this.fishThrash = .28; this.fishLift = 0; this.fishVisible = true;
+          if (this.t >= this.timer) { this.begin('leap', 1.25); scene.drop(to[0], to[1], 10 * scale, .5); }
+          break;
+        }
+        case 'leap': {
+          const q = clamp(this.t / this.timer, 0, 1), e = smoothstep(0, 1, q);
+          const a = R.imageToScreen(...DRAGON_LEAP.from);
+          const b = R.imageToScreen(...DRAGON_LEAP.to);
+          const peak = R.imageToScreen(...DRAGON_LEAP.peak);
+          // arc: horizontal eased, vertical through the peak
+          this.fishX = a[0] + (b[0] - a[0]) * e;
+          this.fishY = a[1] + (b[1] - a[1]) * e + (peak[1] - (a[1] + b[1]) / 2) * Math.sin(Math.PI * q);
+          this.fishLift = Math.sin(Math.PI * q) * 86 * scale;
+          // Leap towards the gate, not straight up.
+          this.fishHeading = Math.atan2(peak[1] - a[1], peak[0] - a[0]) + Math.sin(this.t * 9) * .1;
+          this.fishWiggle = Math.sin(this.t * 20) * .3 + Math.sin(this.t * 33) * .06;
+          this.fishThrash = .82; this.fishVisible = true;
+          if (q > .12 && !this.events) {
+            scene.drop(a[0], a[1], 12 * scale, .6); this.burst(scene, 10, 1, a[0], a[1]); this.events = 1;
+          }
+          if (q > .9 && this.events === 1) {
+            scene.drop(b[0], b[1], 13 * scale, .7); this.burst(scene, 12, 1.1, b[0], b[1]); this.events = 2;
+          }
+          if (this.t >= this.timer) {
+            this.fishX = b[0]; this.fishY = b[1]; this.fishLift = 0;
+            this.settle(scene); this.lastFish = this.fish;
+            this.fish = null; this.fishCell = -1; this.from = null;
+            this.fishVisible = false; this.begin('idle', 11 + this.rnd() * 12);
+          }
+          break;
+        }
+      }
+      this.thrashPhase += dt * (2.4 + 22 * this.fishThrash);
+    }
+    burst(scene, count, power, x, y) {
+      if (scene.splashes.length >= 200) return;
+      for (let i = 0; i < count; i++) {
+        const a = this.rnd() * TAU, v = (36 + this.rnd() * 60) * scene.scale * power;
+        scene.splashes.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+          s: scene.scale * (.7 + this.rnd() * .7), age: 0, life: .22 + this.rnd() * .2, ring: false });
+      }
+    }
+    draw(R, scale, look, scene) {
+      const S = R.sprites, streak = S.streak, sheet = S.fall_sheet, t = this.t;
+      // Repaint every fall as living water: a breathing sheet over the painted fall, a churn of foam
+      // at its foot, then bright threads racing down. The sheet hides the still artwork underneath.
+      for (const fall of DRAGON_FALLS) {
+        const [cx, top] = R.imageToScreen(fall.cx, fall.top);
+        const [, bot] = R.imageToScreen(fall.cx, fall.bot);
+        const h = bot - top, w = fall.w * scale;
+        if (sheet && h > 4) {
+          const sw = sheet.canvas.width / sheet.ppu, sh = sheet.canvas.height / sheet.ppu;
+          const sx = w / sw, sy = h / sh;
+          // Keep it faint: the painting already carries the fall's colour and shape, this only
+          // lifts the water so the moving threads read against it.
+          const breathe = .26 + Math.sin(t * .9 + fall.cx * .01) * .04;
+          R.sprite('surface', sheet, cx, top, 0, sx * .86, sy, [.96, 1, 1, breathe]);
+          R.sprite('surface', sheet, cx + 2 * scale, top + h * .06, 0, sx * .7, sy * .9, [1, 1, 1, breathe * .5]);
+        }
+        // rolling foam at the foot of the fall
+        if (S.dot && h > 4) {
+          for (let i = 0; i < 4; i++) {
+            const ph = t * 2.3 + i * 1.9 + fall.cx * .02;
+            const k = .82 + Math.sin(ph) * .2;
+            R.sprite('surface', S.dot, cx + (i - 1.5) * w * .3, bot - 5 * scale, 0,
+              w * .34 * k, w * .16 * k, [1, 1, 1, .38 + Math.sin(ph) * .12]);
+          }
+        }
+      }
+      if (streak) for (const p of this.flow) {
+        const k = 1 - p.age / p.life, al = Math.sin(Math.PI * k) * p.a;
+        R.sprite('surface', streak, p.x, p.y, Math.PI / 2, p.len / (streak.canvas.width / streak.ppu), scale * .3, [1, 1, 1, Math.min(1, al * 1.5)]);
+      }
+      if (scene && this.fish && this.fishCell >= 0 && this.fishVisible) {
+        const f = this.fish, n = BODY.segments, fs = f.size * scene.sim.scale;
+        const ox = f.x * scene.w, oy = f.y * scene.h, seg = BODY.length * fs / n, spine = this.spine;
+        const thrash = this.fishThrash, bendAmp = BODY.length * fs * (.06 + .22 * thrash);
+        const nx = -Math.sin(this.fishHeading), ny = Math.cos(this.fishHeading);
+        for (let i = 0; i <= n; i++) {
+          const u = i / n;
+          const wave = (Math.sin(this.thrashPhase - u * 5.2) * .8 + Math.sin(this.thrashPhase * 1.3 - u * 2.1) * .35)
+            * bendAmp * Math.pow(u, 1.1);
+          spine[i * 2] = ox - Math.cos(this.fishHeading) * seg * i + nx * wave;
+          spine[i * 2 + 1] = oy - Math.sin(this.fishHeading) * seg * i + ny * wave;
+        }
+        const saved = f.spine, savedAmp = f.amp, savedPhase = f.phase, savedTurn = f.turn;
+        f.spine = spine; f.amp = savedAmp + .65 * thrash; f.phase = savedPhase + this.thrashPhase * thrash;
+        f.turn = savedTurn + Math.sin(this.thrashPhase * 1.7) * thrash;
+        scene.koi(f, this.fishCell, {
+          x: this.fishX, y: this.fishY, lift: this.fishLift,
+          turn: this.fishWiggle, layer: this.fishLift > 1 ? 'air' : 'under'
+        });
+        f.spine = saved; f.amp = savedAmp; f.phase = savedPhase; f.turn = savedTurn;
+      }
+    }
+  }
+
   class PondScene {
     constructor(R, sim, rnd = Math.random) {
       this.R = R; this.sim = sim; this.rnd = rnd; this.time = 0; this.w = 1; this.h = 1; this.scale = 1;
@@ -1051,6 +1235,7 @@
       // Their own seeded stream keeps frog wandering from changing the pond's other random events.
       this.frogs = [0, 1, 0, 1].map((v, i) => new Frog(v, randomSeed(5071 + i * 977)));
       this.angler = new Angler(randomSeed(9137));
+      this.dragonScenery = new DragonScenery(randomSeed(9201));
       this.frogHomes = []; this.frogHomeDefs = []; this.frogSpots = []; this.frogCount = 0; this.activeFrogs = [];
       this.petals = []; this.flies = []; this.lures = []; this.rain = []; this.snow = []; this.splashes = []; this.motes = []; this.wakes = new Map();
       this.lotusPlants = []; this.plantRipples = []; this.waterRipples = [];
@@ -1091,6 +1276,12 @@
       this.snowCover=0;this.wetCover=0;
       // A new summer starts with its bud closed again and grows its next stalks from scratch.
       this.bloomStart=this.time;this.lotusBuds=[];
+      // Paintings have different shorelines: rebuild the swimmable water and settle any koi that
+      // would otherwise stand on the new banks.
+      if (this.R && this.w > 1) {
+        this.sim.setHabitat(new PondHabitat(this.w, this.h, (x, y) => this.R.imageToScreen(x, y), this.map));
+        for (const f of this.sim.fish) this.sim.confineFish(f);
+      }
     }
     butterflyWeather(settings) { return this.activeButterflies.length > 0 && settings.butterflies && !settings.night && settings.weather === 'sunny'; }
     dragonflyWeather(settings) { return this.activeDragonflies.length > 0 && settings.butterflies && !settings.night && (settings.weather === 'sunny' || settings.weather === 'cloudy'); }
@@ -1481,6 +1672,9 @@
       if (nightK > 0) lerpLook(target, targets.night, clamp(nightK, 0, 1));
       // The moon only lights the water while it is up; the night itself can outlast it.
       target.moon *= this.moonFade;
+      // The Dragon Gate painting is a bright, clear stream: full-strength glints read as noise,
+      // so soften the sparkle and caustics on this scene only.
+      if (this.season === 'dragon') { target.glint *= .4; target.caustic *= .45; target.wave *= .7; }
       if (dt === undefined) { const dir = this.look.shadowDir; this.look = copyLook({}, target); this.look.shadowDir = dir; }
       else lerpLook(this.look, target, 1 - Math.exp(-dt * 1.1));
       // Clear skies remove the previous weather's clouds immediately; lighting still eases toward sunlight.

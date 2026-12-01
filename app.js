@@ -219,6 +219,18 @@ function syncLabelCanvas(active=!panelMode&&(settings.names||!!scene?.chats?.len
   if(!active)labels.dataset.on='';
   return active;
 }
+// The Dragon Gate scene runs on its own looping footage (real falling water and swimming koi);
+// it is shown for that scene only, and the interactive canvas keeps every other season.
+let dragonVideo = null;
+function layoutDragonFalls() {
+  if (!dragonVideo) dragonVideo = document.querySelector('#dragon-video');
+  if (!dragonVideo) return;
+  const on = settings.season === 'dragon';
+  dragonVideo.classList.toggle('on', on);
+  if (!dragonVideo.play || !dragonVideo.pause) return; // headless test stubs
+  if (on) { const p = dragonVideo.play(); if (p && p.catch) p.catch(() => {}); }
+  else dragonVideo.pause();
+}
 function resize(){
   width=innerWidth;height=innerHeight;dpr=settings.quality==='eco'?1:Math.max(1,Math.min(devicePixelRatio||1,3)*perf.scales[perf.level]);
   simulation.width=width;simulation.height=height;simulation.scale=clamp(Math.min(width,height)/720,.66,1.25);
@@ -229,6 +241,7 @@ function resize(){
     const key=`${width}:${height}:${settings.displayMode}`;
     if(layoutKey!==key||layoutRenderer!==renderer){layoutKey=key;layoutRenderer=renderer;syncBackdrop();scene.layout(width,height);}
   }
+  layoutDragonFalls();
 }
 function requestResize(){if(resizeHandle)return;resizeHandle=requestAnimationFrame(()=>{resizeHandle=0;resize();});}
 addEventListener('resize',requestResize);resize();
@@ -460,7 +473,7 @@ async function syncSeason(){
     if(renderer){
       try{renderer.setBackground(image,backgroundMask(season,image),lightBackdrops);}
       catch(error){recoverRenderer(error);}
-      if(renderer){syncBackdrop();scene.setSeason(season);scene.layout(width,height);syncShelters();}
+      if(renderer){syncBackdrop();scene.setSeason(season);scene.layout(width,height);syncShelters();layoutDragonFalls();}
     }else createPond();
     trimBackgroundCache();
     if(activePanel==='weather')updateSeasonOptions();
