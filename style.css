@@ -365,4 +365,4 @@ body:not(.panel-only) .panel-actions > :not(.close-panel) {display:none}
 .weather-retry-row #weather-retry {font-size:10px; color:#66785f; padding:4px 7px; border-radius:6px; letter-spacing:.3px}
 .weather-retry-row #weather-retry:hover {color:#3f5640; background:#e7ebde}
 
-.dragon-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;z-index:2;display:none;background:#14312a}.dragon-video.on{display:block}.night .dragon-video{filter:brightness(.5) saturate(.75)}.snow .dragon-video{filter:brightness(1.02) saturate(.3)}
+.dragon-falls{position:absolute;inset:0;pointer-events:none;z-index:2}.dragon-falls img{position:absolute;display:none;object-fit:fill;opacity:.9;filter:brightness(1.06) saturate(.86);-webkit-mask-image:radial-gradient(ellipse 72% 72% at 50% 50%,#000 48%,transparent 100%);mask-image:radial-gradient(ellipse 72% 72% at 50% 50%,#000 48%,transparent 100%)}.dragon-falls.on img{display:block}.night .dragon-falls img{filter:brightness(.55) saturate(.7)}.snow .dragon-falls img{filter:brightness(1.02) saturate(.35)}

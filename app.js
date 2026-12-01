@@ -219,17 +219,24 @@ function syncLabelCanvas(active=!panelMode&&(settings.names||!!scene?.chats?.len
   if(!active)labels.dataset.on='';
   return active;
 }
-// The Dragon Gate scene runs on its own looping footage (real falling water and swimming koi);
-// it is shown for that scene only, and the interactive canvas keeps every other season.
-let dragonVideo = null;
+// In the Dragon Gate scene only the waterfalls are animated: looping PNG frames cut from the
+// reference footage, laid out from the bed's design coordinates so they stay glued to the painting.
+let dragonFallEls = null;
 function layoutDragonFalls() {
-  if (!dragonVideo) dragonVideo = document.querySelector('#dragon-video');
-  if (!dragonVideo) return;
+  const host = document.querySelector('#dragon-falls');
+  if (!host) return;
+  if (!dragonFallEls) dragonFallEls = [...host.querySelectorAll('img')];
   const on = settings.season === 'dragon';
-  dragonVideo.classList.toggle('on', on);
-  if (!dragonVideo.play || !dragonVideo.pause) return; // headless test stubs
-  if (on) { const p = dragonVideo.play(); if (p && p.catch) p.catch(() => {}); }
-  else dragonVideo.pause();
+  host.classList.toggle('on', on);
+  if (!on || !renderer || typeof renderer.imageToScreen !== 'function') return;
+  for (const el of dragonFallEls) {
+    const [x0, y0, x1, y1] = el.dataset.box.split(',').map(Number);
+    const a = renderer.imageToScreen(x0, y0), b = renderer.imageToScreen(x1, y1);
+    el.style.left = Math.min(a[0], b[0]) + 'px';
+    el.style.top = Math.min(a[1], b[1]) + 'px';
+    el.style.width = Math.abs(b[0] - a[0]) + 'px';
+    el.style.height = Math.abs(b[1] - a[1]) + 'px';
+  }
 }
 function resize(){
   width=innerWidth;height=innerHeight;dpr=settings.quality==='eco'?1:Math.max(1,Math.min(devicePixelRatio||1,3)*perf.scales[perf.level]);
