@@ -118,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var season = "spring"
   private var weather = "sunny"
   private var night = false
-  private var cardCollapsed = true
+  private var cardHidden = true
 
   private var indexURL: URL {
     guard let url = Bundle.main.url(forResource: "index", withExtension: "html") else {
@@ -520,7 +520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if let s = options["season"] as? String { season = s }
     if let w = options["weather"] as? String { weather = w }
     if let n = options["night"] as? Bool { night = n }
-    if let c = options["cardCollapsed"] as? Bool { cardCollapsed = c }
+    if let c = options["cardHidden"] as? Bool { cardHidden = c }
   }
 
   // MARK: Menus
@@ -622,7 +622,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .weather: item.state = (item.representedObject as? String) == weather ? .on : .off
         case .night: item.state = night ? .on : .off
         case .pause: item.state = userPaused ? .on : .off
-        case .card: item.state = cardCollapsed ? .off : .on
+        case .card: item.state = cardHidden ? .off : .on
         case .login:
           if #available(macOS 13.0, *) { item.state = SMAppService.mainApp.status == .enabled ? .on : .off }
         case .none: break
@@ -643,7 +643,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   @objc private func toggleNight() { control(["night": !night]) }
 
-  @objc private func toggleCard() { control(["cardCollapsed": !cardCollapsed]) }
+  @objc private func toggleCard() { control(["cardHidden": !cardHidden]) }
 
   @objc private func togglePause() {
     userPaused.toggle()
@@ -724,7 +724,7 @@ extension AppDelegate: WKScriptMessageHandler {
       if let s = settings["season"] as? String { season = s }
       if let w = settings["weather"] as? String { weather = w }
       if let n = settings["night"] as? Bool { night = n }
-      if let c = settings["cardCollapsed"] as? Bool { cardCollapsed = c }
+      if let c = settings["cardHidden"] as? Bool { cardHidden = c }
       if let mode = settings["screenMode"] as? String, ["single", "multi", "shared"].contains(mode), mode != screenMode {
         screenMode = mode
         UserDefaults.standard.set(mode, forKey: "MoYuScreenMode")
@@ -744,7 +744,7 @@ extension AppDelegate: WKNavigationDelegate {
       if let s = state["season"] as? String { self?.season = s }
       if let w = state["weather"] as? String { self?.weather = w }
       if let n = state["night"] as? Bool { self?.night = n }
-      if let c = state["cardCollapsed"] as? Bool { self?.cardCollapsed = c }
+      if let c = state["cardHidden"] as? Bool { self?.cardHidden = c }
     }
   }
 }
