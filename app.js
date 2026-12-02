@@ -83,6 +83,12 @@ function dayKey(){return new Date().toLocaleDateString('en-CA');}
 let daily=saved?.daily?.date===dayKey()?{date:dayKey(),count:clamp(Number(saved.daily.count)||0,0,999999)}:{date:dayKey(),count:0};
 // Resolve the page role before allocating artwork, audio or canvases.
 const pageMode=new URLSearchParams(location.search).get('mode');
+// Debug: outline the Dragon Gate occluders in red (see scene.draw) when ?debugocc=1 is present.
+if (new URLSearchParams(location.search).has('debugocc')) window.__debugOcc = true;
+// Open straight into a named season (?season=dragon) instead of clicking through the weather panel.
+// Handy for screenshots and for linking someone to one scene; the save file still wins on a normal load.
+{ const forced = new URLSearchParams(location.search).get('season');
+  if (forced && has(SEASONS, forced)) settings.season = forced; }
 const wallpaperMode=pageMode==='wallpaper';
 const cornerMode=pageMode==='corner';
 const panelMode=pageMode==='panel';
@@ -219,23 +225,21 @@ function syncLabelCanvas(active=!panelMode&&(settings.names||!!scene?.chats?.len
   if(!active)labels.dataset.on='';
   return active;
 }
-// In the Dragon Gate scene only the waterfalls are animated: looping PNG frames cut from the
-// reference footage, laid out from the bed's design coordinates so they stay glued to the painting.
-let dragonFallEls = null;
+// The Dragon Gate scene feeds a looping clip into the renderer as the pond bed, so the water,
+// lighting and swimming koi keep working on top of live footage. Other seasons use their still beds.
+let dragonVideo = null;
 function layoutDragonFalls() {
-  const host = document.querySelector('#dragon-falls');
-  if (!host) return;
-  if (!dragonFallEls) dragonFallEls = [...host.querySelectorAll('img')];
+  if (!dragonVideo) dragonVideo = document.querySelector('#dragon-video');
+  if (!dragonVideo) return;
   const on = settings.season === 'dragon';
-  host.classList.toggle('on', on);
-  if (!on || !renderer || typeof renderer.imageToScreen !== 'function') return;
-  for (const el of dragonFallEls) {
-    const [x0, y0, x1, y1] = el.dataset.box.split(',').map(Number);
-    const a = renderer.imageToScreen(x0, y0), b = renderer.imageToScreen(x1, y1);
-    el.style.left = Math.min(a[0], b[0]) + 'px';
-    el.style.top = Math.min(a[1], b[1]) + 'px';
-    el.style.width = Math.abs(b[0] - a[0]) + 'px';
-    el.style.height = Math.abs(b[1] - a[1]) + 'px';
+  if (!dragonVideo.play || !dragonVideo.pause) return; // headless test stubs
+  if (on) {
+    const p = dragonVideo.play();
+    if (p && p.catch) p.catch(() => {});
+    if (renderer && renderer.setVideoBed) renderer.setVideoBed(dragonVideo);
+  } else {
+    dragonVideo.pause();
+    if (renderer && renderer.setVideoBed) renderer.setVideoBed(null);
   }
 }
 function resize(){
@@ -550,9 +554,14 @@ function feedAt(x,y){
   if(!simulation.isWater(x,y,4))return;
   // Moonlit water scatters the reflection into glints from the same spot the ripple starts.
   scene.glimmer(x,y);
-  // A tap that lands on a koi frightens her instead of becoming food there.
-  if(fishAt(x,y)){scene.startle(x,y);scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);if(sound.active)sound.tap();return;}
-  scene.startle(x,y);if(!feedMode){scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);sound.tap();return;}const before=simulation.food.length;if(simulation.feed(x,y)){scene.drop(x,y,7*scene.scale,.5);for(const p of simulation.food.slice(before))scene.drop(p.x,p.y,3*scene.scale,.22);if(daily.date!==dayKey())daily={date:dayKey(),count:0};daily.count++;updateMeta();scheduleSave();if(sound.active)sound.plop();}else{scene.drop(x,y,10*scene.scale,.55);toast('鱼食还没吃完，让小鱼慢慢享用吧');}}
+  // Feeding wins over the fright. The shoal gathers exactly where the last pellets went, so the second
+  // tap of a feeding session lands on the koi themselves — and scaring them there is the whole crowd
+  // bursting outward just as it had settled. A tap on a koi only frightens her in watching mode, where
+  // a tap means "poke the fish" and there is no food to give.
+  if(fishAt(x,y)&&!feedMode){scene.startle(x,y);scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);if(sound.active)sound.tap();return;}
+  scene.startle(x,y);
+  if(!feedMode){scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);sound.tap();return;}
+  const before=simulation.food.length;if(simulation.feed(x,y)){scene.drop(x,y,7*scene.scale,.5);for(const p of simulation.food.slice(before))scene.drop(p.x,p.y,3*scene.scale,.22);if(daily.date!==dayKey())daily={date:dayKey(),count:0};daily.count++;updateMeta();scheduleSave();if(sound.active)sound.plop();}else{scene.drop(x,y,10*scene.scale,.55);toast('鱼食还没吃完，让小鱼慢慢享用吧');}}
 // On a moonlit night the hint points at the reflection: a tap there sets a lantern adrift instead.
 // The moon is only up between sunset and sunrise, so the hint waits for it to rise rather than
 // pointing at empty water on a 月下观鱼 opened by hand in the afternoon.
@@ -1164,6 +1173,7 @@ window.pondControl={
   pause(value){setPausedState(value);return this.state();},
   state(){return{season:settings.season,weather:settings.weather,night:settings.night,autoWeather:settings.autoWeather,feedMode,soundOn:panelMode?settings.soundOn:sound.active,paused};}
 };
+window.__pondDebug={get scene(){return scene},get simulation(){return simulation},get renderer(){return renderer}};
 window.__pondReady=true;
 window.dispatchEvent(new Event('pond-ready'));
 // The Windows host reports a tap in raw device px: once the wallpaper window lives inside the desktop,

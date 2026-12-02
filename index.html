@@ -33,14 +33,10 @@
     <div class="pond-bed" aria-hidden="true"></div>
     <div class="water-tint" aria-hidden="true"></div>
     <canvas id="world" tabindex="0" aria-label="交互池塘：点击水面投喂锦鲤，按空格在中央投喂"></canvas>
-    <!-- Only the waterfalls are animated (looping PNG animation cut from the reference footage);
-         everything else in this scene stays the interactive canvas pond. Boxes are design-space. -->
-    <div class="dragon-falls" id="dragon-falls" aria-hidden="true">
-      <img src="assets/fall1.png" alt="" data-box="1152,0,1364,404"/>
-      <img src="assets/fall2.png" alt="" data-box="1916,276,2112,512"/>
-      <img src="assets/fall3.png" alt="" data-box="1056,576,1280,808"/>
-      <img src="assets/fall4.png" alt="" data-box="1816,1148,2096,1432"/>
-    </div>
+    <!-- The Dragon Gate scene runs on this looping clip: it is uploaded as the pond bed every frame,
+         so the water, lighting and swimming koi all keep working on top of live footage. -->
+    <video id="dragon-video" class="dragon-video" muted loop playsinline preload="metadata"
+           src="assets/dragon-scene.mp4" aria-hidden="true"></video>
     <div class="vignette" aria-hidden="true"></div>
     <canvas id="labels" aria-hidden="true"></canvas>
     <aside class="weather-card ui" aria-label="池塘显示与控制">

@@ -2,7 +2,7 @@
 // Canvas 2D fallback keeps the pond usable (no water shading) where WebGL2 is missing.
 (function (root) {
   'use strict';
-  const { BODY } = root.PondCore;
+  const { BODY, surfaceView } = root.PondCore;
   const ATLAS = 2048, FISH_PPU = 3.5, CELL_W = Math.round(BODY.width * FISH_PPU), CELL_H = Math.round(BODY.half * 2 * FISH_PPU);
   const CELL_COLS = 6, CELL_PITCH_X = 340, CELL_PITCH_Y = CELL_H + 4, MISC_Y = CELL_PITCH_Y * 11 + 8, MAX_FISH = 66, SEG_UNITS = BODY.length / BODY.segments;
   const cellOrigin = i => [(i % CELL_COLS) * CELL_PITCH_X + 2, Math.floor(i / CELL_COLS) * CELL_PITCH_Y + 2];
@@ -17,13 +17,18 @@ void main(){ vUv = aPos * .5 + .5; gl_Position = vec4(aPos, 0., 1.); }`;
 
   const FS_DROP = `#version 300 es
 precision highp float;
-uniform sampler2D uState; uniform vec4 uDrops[24]; uniform int uCount; uniform float uAspect;
+uniform sampler2D uState; uniform vec4 uDrops[24]; uniform float uSquash[24]; uniform int uCount; uniform float uAspect, uFlatAxis;
 in vec2 vUv; out vec4 o;
 void main(){
   vec4 s = texture(uState, vUv);
   for (int i = 0; i < 24; i++) {
     if (i >= uCount) break;
-    vec4 d = uDrops[i]; float r = length((vUv - d.xy) * vec2(uAspect, 1.)) / d.z;
+    vec4 d = uDrops[i];
+    // The impact is an ellipse on a tilted water plane, not a circle seen from above. A turned picture
+    // (portrait) lies on its side, so depth runs along x and the quarter turn swaps the axes.
+    vec2 q = (vUv - d.xy) * vec2(uAspect, 1.);
+    q = mix(q, q.yx, uFlatAxis);
+    float r = length(vec2(q.x, q.y / max(uSquash[i], .1))) / d.z;
     if (r < 1.) s.r += (.5 + .5 * cos(r * 3.14159265)) * d.w;
   }
   o = s;
@@ -31,13 +36,21 @@ void main(){
 
   const FS_SIM = `#version 300 es
 precision highp float;
-uniform sampler2D uState, uFloat; uniform vec2 uTexel; uniform vec3 uBedU, uBedV; uniform float uDamp, uAspect;
+uniform sampler2D uState, uFloat; uniform vec2 uTexel; uniform vec3 uBedU, uBedV; uniform float uDamp, uAspect, uFlatAxis;
 in vec2 vUv; out vec4 o;
 ${BED}
 void main(){
   vec4 s = texture(uState, vUv);
-  float avg = .25 * (texture(uState, vUv + vec2(uTexel.x, 0.)).r + texture(uState, vUv - vec2(uTexel.x, 0.)).r
-                   + texture(uState, vUv + vec2(0., uTexel.y)).r + texture(uState, vUv - vec2(0., uTexel.y)).r);
+  // Depth on screen is depth in the pond: a wave front travelling away from the eye covers less of the
+  // picture per metre than one travelling across it, so the step along that axis is weighted down. The
+  // weight follows the same foreshortening the drops use, which is what keeps a ring an ellipse as it
+  // spreads instead of relaxing back into a circle. Weights are normalised, so the scheme stays stable.
+  float t = clamp(1. - mix(vUv.y, vUv.x, uFlatAxis), 0., 1.);
+  float sq = .46 + .26 * t * t;
+  float wy = sq * sq, wn = 1. + wy;
+  float wx = mix(1., wy, uFlatAxis), wd = mix(wy, 1., uFlatAxis);
+  float avg = (.25 * wx * (texture(uState, vUv + vec2(uTexel.x, 0.)).r + texture(uState, vUv - vec2(uTexel.x, 0.)).r)
+             + .25 * wd * (texture(uState, vUv + vec2(0., uTexel.y)).r + texture(uState, vUv - vec2(0., uTexel.y)).r)) / wn;
   s.g += (avg - s.r) * 1.9;
   vec2 e = min(vUv, 1. - vUv);
   float edge = smoothstep(0., .04, min(e.x * uAspect, e.y));
@@ -171,7 +184,24 @@ void main(){
     vec2 v = vScreen - .5; c *= 1. - dot(v, v) * uPlantAir.y;
     o = vec4(c * a, a); return;
   }
-  if (vLight.y > .02) {
+  // 圆顶：龟壳这类从上方看是半个椭球的部件。
+  // 一张 quad 的四个角带着壳内坐标 (-1,-1)…(1,1)（塞在 vLight.xy 里，metal 位置放 -5 当标记），
+  // 插值出来就是整张椭圆的曲面坐标，于是不用网格也能算半球法线：
+  // 壳心正对天、越往壳缘越斜，太阳一动、云一飘，壳上的明暗就跟着动。
+  // 以前这些明暗是烘死在贴图里的，壳和光没关系，看着就是一张画。
+  if (vLight.z < -4.5) {
+    // 壳的轮廓只占画布中间（rx 22/25、ry 17.6/21），放大一点才能让边缘正好落在外圈。
+    vec2 q = clamp(vLight.xy * vec2(1.136, 1.19), -1., 1.);
+    // 龟壳是扁的半球，不是珠子：法线别太斜，壳顶才铺得开而不是缩成一个亮球。
+    vec3 n = normalize(vec3(q * .7, sqrt(max(.05, 1. - dot(q, q)))));
+    vec3 L = normalize(uLight + vec3(0., 0., 1.));
+    float d = max(dot(n, L), 0.);
+    // 只调曲面的明暗和一点点高光，别把甲片的纹路冲掉：壳要的是体积，不是一颗珠子。
+    rgb *= .80 + .24 * d;
+    float sp = pow(d, 32.) * vLight.w * uLightK * mix(.2, 1., sun);
+    rgb += t.rgb * vColor.rgb * a * sp * .35;
+  }
+  if (vLight.z > -4.5 && vLight.y > .02) {
     float q = vLight.x / vLight.y, lat = clamp(q, -.999, .999), body = 1. - smoothstep(.96, 1.02, abs(q)), lk = uLightK * mix(.3, 1., sun);
     vec3 n = vec3(normalize(across + 1e-7) * lat, sqrt(1. - lat * lat)), L = normalize(uLight);
     float sp = pow(max(dot(n, normalize(L + vec3(0., 0., 1.))), 0.), mix(20., 46., vLight.z)) * vLight.w * uLightK * mix(.12, 1., sun);
@@ -238,10 +268,15 @@ void main(){
   vec3 col = texture(uScene, clamp(vUv + offset, .001, .999)).rgb;
   float cloud = texture(uCloud, vUv).r, dim = cloud * uCloudShade;
   // Facets tilted toward the sun read lighter, the far side of each ripple darker; the sun side only counts in sunshine.
-  col *= (1. - dim) * (1. + dot(-g, normalize(uSun.xy)) * uShade * (1. - cloud * .6));
+  // 浪越陡，水越"厚"：波谷压暗一点，水面才有深度，水下的鱼才不会像贴在水上。
+  float rippled = length(g);
+  col *= (1. - dim) * (1. + dot(-g, normalize(uSun.xy)) * uShade * (1. - cloud * .6) - rippled * .05);
   // In a cloud's shadow the pond turns cool, grey and flat; where the sun comes back it is warm and clear again.
   col = mix(col * vec3(1.025, 1.01, .98), vec3(dot(col, vec3(.299, .587, .114))) * vec3(.93, .99, 1.07), min(1., dim * 1.1));
-  col = mix(col, uSky, clamp(uSkyK * (1. + length(g) * 5.) + dim * .06, 0., .6));
+  // 水面那层薄壳：只在明显的浪尖上盖一点天光。
+  // 鱼、龟都画在 under 层，光靠折射扭一下不够——静水处斜率近乎为零，扭不动，
+  // 鱼就成了一片贴在水面画上的剪纸。浪尖压一层天光，水下才算真的在水里。
+  col = mix(col, uSky, clamp(uSkyK * (1. + rippled * 5.) + smoothstep(.12, .85, rippled) * .06 + dim * .06, 0., .6));
   vec3 glint = uGlintColor * sf.b * 2.4 * uGlint * (1. - cloud * .92), night = vec3(0.);
   if (uMoon > 0.) {
     // The moon mirrored in the pond: looked up where the tilted surface points, so waves break it apart.
@@ -604,13 +639,19 @@ void main(){
     let atlasDirty = true;
 
     const state = { w: 1, h: 1, dpr: 1, quality: 'high', displayMode: 'auto', scene: null, shadow: null, caustic: null, surface: null, cloud: null, sim: [null, null], simW: 1, simH: 1, simAcc: 0, bed: { u: [1, 0, 0], v: [0, 1, 0], turn: 0 } };
-    const drops = [], dropUniforms = new Float32Array(96), spritePoints = [[0, 0], [0, 0], [0, 0], [0, 0]];
+    const drops = [], dropUniforms = new Float32Array(96), dropSquash = new Float32Array(24), spritePoints = [[0, 0], [0, 0], [0, 0], [0, 0]];
     const batches = {}; for (const l of LAYERS) batches[l] = new Batch();
     clearState = () => {
       drops.length = 0; backgrounds.clear();
       for (const l of LAYERS) { batches[l].reset(); batches[l].f = batches[l].ix = null; }
       state.scene = state.shadow = state.caustic = state.surface = state.cloud = null; state.sim = [null, null];
       bedTex = floatTex = bedImage = floatMask = null;
+      // The twin only exists to make the clip loop; it must not outlive the renderer.
+      state.xf = state.videoBed = null;
+      if (state.twin) {
+        try { const t = state.twin; t.pause(); t.removeAttribute('src'); t.load(); t.remove(); } catch (error) { /* already detached */ }
+        state.twin = null;
+      }
     };
 
     function resize(w, h, dpr, quality, displayMode = 'auto') {
@@ -678,8 +719,70 @@ void main(){
       gl.drawElements(gl.TRIANGLES, b.ni, gl.UNSIGNED_INT, 0);
     }
 
+    // A looping clip can drive the bed in place of the still painting (the Dragon Gate scene): the same
+    // texture feeds the underwater pass and the compositor, so water, fish and light all stay.
+    // The clip does not end where it began, so a plain loop jumps. A twin element plays the same file
+    // and the closing moments of each pass dissolve into the twin's opening ones: the picture keeps
+    // moving, the seam goes, and outside the dissolve there is still a single video and a single draw.
+    function twinFor(v) {
+      if (state.twin && state.twin.dataset.from === (v.currentSrc || v.src)) return state.twin;
+      if (state.twin) { try { state.twin.pause(); state.twin.removeAttribute('src'); state.twin.load(); } catch (error) { /* already gone */ } }
+      let t = null;
+      try { t = v.cloneNode(false); } catch (error) { t = null; }
+      if (!t || !t.play) return (state.twin = null);
+      // Only the source is wanted: same mute state, its own clock, and no autoplay before its turn.
+      t.removeAttribute('autoplay'); t.muted = true; t.defaultMuted = true; t.playsInline = true; t.loop = true; t.preload = 'auto';
+      t.setAttribute('aria-hidden', 'true'); t.dataset.from = v.currentSrc || v.src;
+      t.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+      try { (document.body || document.documentElement).appendChild(t); t.load(); } catch (error) { return (state.twin = null); }
+      return (state.twin = t);
+    }
+    function bedFrame() {
+      const src = state.videoBed;
+      if (!src || src.readyState < 2 || !src.videoWidth) return null;
+      let xf = state.xf;
+      if (!xf || xf.src !== src) state.xf = xf = { src, cur: src, alt: twinFor(src), on: false };
+      const dur = xf.cur.duration;
+      // Nothing to dissolve into for a stub element (tests), a clip too short to cut in half, or no twin.
+      if (!xf.alt || !isFinite(dur) || dur < 2.4) return xf.cur;
+      // The dissolve is timed off the outgoing pass's own clock, not off frame times: the picture on
+      // screen stays in step with the clip even on a slow host, and the hand-over always lands just
+      // before the clip would wrap.
+      const fade = Math.min(.9, dur * .3), tail = .1, start = dur - fade - tail, end = dur - tail;
+      const now = xf.cur.currentTime;
+      if (!xf.on) {
+        if (now < start) return xf.cur;
+        xf.on = true;
+        try { xf.alt.currentTime = 0; const p = xf.alt.play(); if (p && p.catch) p.catch(() => {}); } catch (error) { /* keep the plain loop */ }
+      }
+      // `now < start` means the clip wrapped under us: hand over rather than leave a half-faded frame.
+      if (now >= end || now < start) {
+        try { xf.cur.pause(); xf.cur.currentTime = 0; } catch (error) { /* already ended */ }
+        state.xf = { src, cur: xf.alt, alt: xf.cur, on: false };
+        return state.xf.cur;
+      }
+      xf.mix = Math.min(1, (now - start) / fade);
+      return xf.cur;
+    }
+
     function render(time, dt, env) {
       if (disposed) return false;
+      const frame = bedFrame();
+      if (frame && !lost) {
+        // Downsample + LINEAR only: a 720p mipmap rebuild every frame was stalling the GPU.
+        const vc = state.videoCanvas || (state.videoCanvas = document.createElement('canvas'));
+        if (vc.width !== 960) { vc.width = 960; vc.height = 540; }
+        try {
+          const g = vc.getContext('2d'), xf = state.xf;
+          g.globalAlpha = 1; g.drawImage(frame, 0, 0, 960, 540);
+          const mix = xf && xf.cur === frame ? (xf.mix || 0) : 0;
+          if (mix > 0 && xf.alt && xf.alt.readyState >= 2) { g.globalAlpha = mix; g.drawImage(xf.alt, 0, 0, 960, 540); g.globalAlpha = 1; }
+          gl.bindTexture(gl.TEXTURE_2D, bedTex);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vc);
+        } catch (error) { if (!state.vbWarned) { state.vbWarned = true; console.warn("video bed upload failed", error); } state.videoBed = null; state.xf = null; }
+      }
       if (lost || gl.isContextLost()) { for (const l of LAYERS) batches[l].reset(); drops.length = 0; return false; }
       if (atlasDirty) { gl.bindTexture(gl.TEXTURE_2D, atlas); gl.generateMipmap(gl.TEXTURE_2D); atlasDirty = false; }
       lightDir = env.sun; lightK = env.sunK;
@@ -688,22 +791,26 @@ void main(){
       // 1. Ripples: drops, then fixed-rate wave steps.
       if (state.sim[0]) {
         gl.disable(gl.BLEND); gl.viewport(0, 0, state.simW, state.simH);
-        const aspect = w / h;
+        // On a portrait screen the painting is turned on its side, so the near bank is at the left edge
+        // and every depth-dependent weight has to run along x instead of y.
+        const aspect = w / h, flatAxis = state.bed.turn ? 1 : 0;
         for (let start = 0; start < drops.length; start += 24) {
-          const count = Math.min(24, drops.length - start), p = P.drop, arr = dropUniforms;
+          const count = Math.min(24, drops.length - start), p = P.drop, arr = dropUniforms, sqArr = dropSquash;
           const minR = 2.6 * h / state.simH;
-          arr.fill(0);
+          arr.fill(0); sqArr.fill(1);
           for (let i = 0; i < count; i++) {
             const d = drops[start + i], r = Math.max(d[2], minR), offset = i * 4;
             arr[offset] = d[0] / w; arr[offset + 1] = 1 - d[1] / h; arr[offset + 2] = r / h; arr[offset + 3] = d[3] * Math.min(1, d[2] / r + .25);
+            sqArr[i] = d[4] || 1;
           }
-          gl.useProgram(p); gl.uniform4fv(p.u('uDrops'), arr); gl.uniform1i(p.u('uCount'), count); gl.uniform1f(p.u('uAspect'), aspect);
+          gl.useProgram(p); gl.uniform4fv(p.u('uDrops'), arr); gl.uniform1fv(p.u('uSquash'), sqArr); gl.uniform1i(p.u('uCount'), count);
+          gl.uniform1f(p.u('uAspect'), aspect); gl.uniform1f(p.u('uFlatAxis'), flatAxis);
           bindTex(0, state.sim[0].tex); gl.uniform1i(p.u('uState'), 0);
           gl.bindFramebuffer(gl.FRAMEBUFFER, state.sim[1].fb); drawQuad(); state.sim.reverse();
         }
         drops.length = 0;
         state.simAcc = Math.min(state.simAcc + dt * 90, 4);
-        const p = P.sim; gl.useProgram(p); gl.uniform2f(p.u('uTexel'), 1 / state.simW, 1 / state.simH); gl.uniform1f(p.u('uDamp'), .975); gl.uniform1f(p.u('uAspect'), aspect);
+        const p = P.sim; gl.useProgram(p); gl.uniform2f(p.u('uTexel'), 1 / state.simW, 1 / state.simH); gl.uniform1f(p.u('uDamp'), .975); gl.uniform1f(p.u('uAspect'), aspect); gl.uniform1f(p.u('uFlatAxis'), flatAxis);
         setBed(p); bindTex(1, floatTex); gl.uniform1i(p.u('uFloat'), 1);
         while (state.simAcc >= 1) {
           state.simAcc -= 1;
@@ -749,7 +856,13 @@ void main(){
       bindTex(4, state.cloud.tex); gl.uniform1i(p.u('uCloud'), 4);
       drawQuad();
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      drawBatch(batches.under, 0, -.9, env.caustic * .35);  // sharper mip: keeps the koi's scales readable at pond size
+      // The Dragon Gate runs over live footage rather than a painted bed, and its shallow channel
+      // showed almost no caustics on the koi — they read as pasted on top of the water. Let the
+      // surface light land on the fish there so they sit *in* the stream, not over it. Its bias is
+      // eased off the sharpening too: a body seen through moving water is never razor-edged, and
+      // the softer outline is what stops the sprite reading as a cut-out.
+      const video = !!state.videoBed;
+      drawBatch(batches.under, 0, video ? .12 : -.9, env.caustic * (video ? .85 : .35));  // sharper mip: keeps the koi's scales readable at pond size
       // 6. Water surface: slopes and glitter at reduced resolution, then refraction, sky and grading at full.
       gl.disable(gl.BLEND);
       gl.bindFramebuffer(gl.FRAMEBUFFER, state.surface.fb); gl.viewport(0, 0, state.surface.w, state.surface.h);
@@ -812,7 +925,22 @@ void main(){
         state.bed=fitBed(image.width,image.height,state.w,state.h,true,state.displayMode);
         drops.length=0;checkFrame=true;
       },
-      drop(x, y, r, s) { if (!disposed && !lost && drops.length < 96) drops.push([x, y, r, s]); },
+      // 1 when the painting is turned a quarter to fill a portrait screen, so depth runs along x.
+      get turn() { return state.bed.turn; },
+      // Point the bed at a <video> element (or null to return to the still painting).
+      setVideoBed(video) {
+        // A new clip (or leaving the scene) restarts the dissolve bookkeeping: the twin is only useful
+        // while the same file is on screen.
+        state.videoBed = video || null; state.xf = null;
+        if (state.twin) { try { if (!video) { state.twin.pause(); } } catch (error) { /* nothing to pause */ } }
+      },
+      // A pellet, a finger or a fish's wake touches the near water or the far water; the ring it starts is
+      // that much wider and rounder where the surface is close to the eye, and flatter where it recedes.
+      drop(x, y, r, s) {
+        if (disposed || lost || drops.length >= 96) return;
+        const v = surfaceView(state.bed.turn ? 1 - x / state.w : y / state.h);
+        drops.push([x, y, r * v.k, s, v.squash]);
+      },
       // One leaf, flower or rock from the painting (design-space ellipse), turned by angle and moved by (dx, dy) screen px.
       floater(ix, iy, irx, iry, rot, angle, dx, dy, push, snowK = 1, wetKind = 1, pool = 0, seed = 0) {
         if (disposed || lost) return;
@@ -827,12 +955,20 @@ void main(){
         }
         for (const index of QUAD_INDICES) b.ix[b.ni++] = n + index;
       },
-      sprite(layer, def, x, y, angle, sx, sy, color = WHITE, fog) {
+      sprite(layer, def, x, y, angle, sx, sy, color = WHITE, fog, dome) {
         if (disposed || lost) return;
         const b = batches[layer]; b.ensure(4, 6);
         const c = spriteCorners(def, x, y, angle, sx, sy, spritePoints), n = b.nv;
-        b.vert(c[0][0], c[0][1], def.u0, def.v0, color, fog); b.vert(c[1][0], c[1][1], def.u1, def.v0, color, fog);
-        b.vert(c[2][0], c[2][1], def.u1, def.v1, color, fog); b.vert(c[3][0], c[3][1], def.u0, def.v1, color, fog);
+        if (dome !== undefined) {
+          // 四角传真值：这些东西的明暗要交给 shader 按半球法线算，见 FS_SPRITE 的圆顶分支。
+          b.vert(c[0][0], c[0][1], def.u0, def.v0, color, fog, -1, -1, -5, dome);
+          b.vert(c[1][0], c[1][1], def.u1, def.v0, color, fog, 1, -1, -5, dome);
+          b.vert(c[2][0], c[2][1], def.u1, def.v1, color, fog, 1, 1, -5, dome);
+          b.vert(c[3][0], c[3][1], def.u0, def.v1, color, fog, -1, 1, -5, dome);
+        } else {
+          b.vert(c[0][0], c[0][1], def.u0, def.v0, color, fog); b.vert(c[1][0], c[1][1], def.u1, def.v0, color, fog);
+          b.vert(c[2][0], c[2][1], def.u1, def.v1, color, fog); b.vert(c[3][0], c[3][1], def.u0, def.v1, color, fog);
+        }
         for (const index of QUAD_INDICES) b.ix[b.ni++] = n + index;
       },
       // A small grid lets leaf rims curl and stalks bend without moving the root.
@@ -919,6 +1055,10 @@ void main(){
     let foreground = null;
     return {
       kind: '2d', ripples: false, sprites,
+      // Same portrait turn as the WebGL path, so callers can lay things out on the water the same way.
+      get turn() { return state.bed.turn; },
+      // 2D fallback has no video-texture path; keep the API shape identical to WebGL.
+      setVideoBed() {},
       dispose() {
         if (disposed) return;
         disposed = true; fishCanvases.length = rings.length = 0;
@@ -936,7 +1076,13 @@ void main(){
       },
       imageToScreen(x, y) { return bedToScreen(state.bed, x / (designW || bedImage.width), y / (designH || bedImage.height), state.w, state.h); },
       setFish(i, sprite) { if (disposed) return; const c = fishCanvases[i] || (fishCanvases[i] = document.createElement('canvas')); c.width = sprite.width; c.height = sprite.height; c.getContext('2d').drawImage(sprite, 0, 0); },
-      drop(x, y, r, s) { if (!disposed && s > .05 && rings.length < 2) rings.push({ x, y, age: 0, max: 1.2 }); },
+      drop(x, y, r, s) {
+        // The flat fallback draws its ring at a fixed rate; carry the same slanted-view reading over:
+        // near water gets a bigger, rounder ring, far water a smaller, flatter one.
+        if (disposed || s <= .05 || rings.length >= 2) return;
+        const v = surfaceView(state.bed.turn ? 1 - x / state.w : y / state.h);
+        rings.push({ x, y, age: 0, max: 1.2, k: v.k, squash: v.squash, r0: r });
+      },
       floater() {},
       sprite(layer, def, x, y, angle, sx, sy, color = WHITE) { if (!disposed && layer !== 'shadow' && layer !== 'airShadow') queue[layer].push(['s', def, x, y, angle, sx, sy, color[3]]); },
       plant(layer, def, x, y, angle, sx, sy, bend, leaf, unit, color = WHITE) {
@@ -981,7 +1127,11 @@ void main(){
           }
         }
         ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-        for (const r of rings) { r.age += dt; const f = Math.max(0, 1 - r.age / r.max), rad = 4 + r.age * 60; ctx.strokeStyle = `rgba(244,250,228,${f * .5})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(r.x, r.y, rad, rad * .92, 0, 0, Math.PI * 2); ctx.stroke(); }
+        for (const r of rings) {
+          r.age += dt; const f = Math.max(0, 1 - r.age / r.max), rad = (4 + r.age * 60) * (r.k || 1);
+          ctx.strokeStyle = `rgba(244,250,228,${f * .5})`; ctx.lineWidth = 1; ctx.beginPath();
+          ctx.ellipse(r.x, r.y, rad, rad * (r.squash || .92), 0, 0, Math.PI * 2); ctx.stroke();
+        }
         for (let i = rings.length - 1; i >= 0; i--) if (rings[i].age > rings[i].max) rings.splice(i, 1);
       }
     };
