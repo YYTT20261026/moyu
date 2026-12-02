@@ -32,11 +32,12 @@ const icon=n=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]||
 function icons(root=document){root.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));}
 icons();
 let saved=null;try{saved=sanitizeSave(JSON.parse(localStorage.getItem('bichi-pond-v1')??localStorage.getItem('xitan-pond-v1')??localStorage.getItem('bitan-pond-v1')));}catch{}
-const defaults={season:'spring',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,angler:true,names:false,chat:false,quality:'high',displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false,cardPos:null};
+const defaults={season:'spring',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,angler:true,names:false,chat:false,quality:'high',displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false,cardHidden:false,cardPos:null};
 const settings={...defaults};
 // Copy valid values from a stored settings object (this page's save, or one written by another window).
 function readSettings(src){for(const key of ['turtles','crabs','butterflies','angler','names','chat','autoWeather','night','feedMode','sfx','water','weatherSound','soundOn'])if(typeof src[key]==='boolean')settings[key]=src[key];
   if(typeof src.cardCollapsed==='boolean')settings.cardCollapsed=src.cardCollapsed;
+  if(typeof src.cardHidden==='boolean')settings.cardHidden=src.cardHidden;
   // Card position is a right/top offset in CSS px, kept in the shared save so every pane agrees.
   const cp=src.cardPos;
   if(cp&&Number.isFinite(cp.right)&&Number.isFinite(cp.top))settings.cardPos={right:clamp(cp.right,0,6000),top:clamp(cp.top,0,6000)};
@@ -83,9 +84,19 @@ function dayKey(){return new Date().toLocaleDateString('en-CA');}
 let daily=saved?.daily?.date===dayKey()?{date:dayKey(),count:clamp(Number(saved.daily.count)||0,0,999999)}:{date:dayKey(),count:0};
 // Resolve the page role before allocating artwork, audio or canvases.
 const pageMode=new URLSearchParams(location.search).get('mode');
+// Debug: outline the Dragon Gate occluders in red (see scene.draw) when ?debugocc=1 is present.
+if (new URLSearchParams(location.search).has('debugocc')) window.__debugOcc = true;
+// Open straight into a named season (?season=dragon) instead of clicking through the weather panel.
+// Handy for screenshots and for linking someone to one scene; the save file still wins on a normal load.
+{ const forced = new URLSearchParams(location.search).get('season');
+  if (forced && has(SEASONS, forced)) settings.season = forced; }
 const wallpaperMode=pageMode==='wallpaper';
 const cornerMode=pageMode==='corner';
 const panelMode=pageMode==='panel';
+// The desktop wallpaper has a menu-bar switch to bring the card back, so it opens as just the
+// clock pill. A browser page has no such menu and must keep its card visible or the controls
+// look missing. This is a one-time default: whatever the user picks afterwards is remembered.
+if(wallpaperMode&&saved?.settings?.cardMigrated!==1){settings.cardCollapsed=true;settings.cardMigrated=1;}
 const desktopHost=!!window.chrome?.webview||!!window.webkit?.messageHandlers?.pond;
 const lightBackdrops=wallpaperMode||cornerMode||matchMedia('(pointer: coarse)').matches;
 // Only the desktop corner page gets a CPU cache budget; Android's existing policy is unchanged.
@@ -219,6 +230,23 @@ function syncLabelCanvas(active=!panelMode&&(settings.names||!!scene?.chats?.len
   if(!active)labels.dataset.on='';
   return active;
 }
+// The Dragon Gate scene feeds a looping clip into the renderer as the pond bed, so the water,
+// lighting and swimming koi keep working on top of live footage. Other seasons use their still beds.
+let dragonVideo = null;
+function layoutDragonFalls() {
+  if (!dragonVideo) dragonVideo = document.querySelector('#dragon-video');
+  if (!dragonVideo) return;
+  const on = settings.season === 'dragon';
+  if (!dragonVideo.play || !dragonVideo.pause) return; // headless test stubs
+  if (on) {
+    const p = dragonVideo.play();
+    if (p && p.catch) p.catch(() => {});
+    if (renderer && renderer.setVideoBed) renderer.setVideoBed(dragonVideo);
+  } else {
+    dragonVideo.pause();
+    if (renderer && renderer.setVideoBed) renderer.setVideoBed(null);
+  }
+}
 function resize(){
   width=innerWidth;height=innerHeight;dpr=settings.quality==='eco'?1:Math.max(1,Math.min(devicePixelRatio||1,3)*perf.scales[perf.level]);
   simulation.width=width;simulation.height=height;simulation.scale=clamp(Math.min(width,height)/720,.66,1.25);
@@ -229,6 +257,7 @@ function resize(){
     const key=`${width}:${height}:${settings.displayMode}`;
     if(layoutKey!==key||layoutRenderer!==renderer){layoutKey=key;layoutRenderer=renderer;syncBackdrop();scene.layout(width,height);}
   }
+  layoutDragonFalls();
 }
 function requestResize(){if(resizeHandle)return;resizeHandle=requestAnimationFrame(()=>{resizeHandle=0;resize();});}
 addEventListener('resize',requestResize);resize();
@@ -460,7 +489,7 @@ async function syncSeason(){
     if(renderer){
       try{renderer.setBackground(image,backgroundMask(season,image),lightBackdrops);}
       catch(error){recoverRenderer(error);}
-      if(renderer){syncBackdrop();scene.setSeason(season);scene.layout(width,height);syncShelters();}
+      if(renderer){syncBackdrop();scene.setSeason(season);scene.layout(width,height);syncShelters();layoutDragonFalls();}
     }else createPond();
     trimBackgroundCache();
     if(activePanel==='weather')updateSeasonOptions();
@@ -530,9 +559,14 @@ function feedAt(x,y){
   if(!simulation.isWater(x,y,4))return;
   // Moonlit water scatters the reflection into glints from the same spot the ripple starts.
   scene.glimmer(x,y);
-  // A tap that lands on a koi frightens her instead of becoming food there.
-  if(fishAt(x,y)){scene.startle(x,y);scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);if(sound.active)sound.tap();return;}
-  scene.startle(x,y);if(!feedMode){scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);sound.tap();return;}const before=simulation.food.length;if(simulation.feed(x,y)){scene.drop(x,y,7*scene.scale,.5);for(const p of simulation.food.slice(before))scene.drop(p.x,p.y,3*scene.scale,.22);if(daily.date!==dayKey())daily={date:dayKey(),count:0};daily.count++;updateMeta();scheduleSave();if(sound.active)sound.plop();}else{scene.drop(x,y,10*scene.scale,.55);toast('鱼食还没吃完，让小鱼慢慢享用吧');}}
+  // Feeding wins over the fright. The shoal gathers exactly where the last pellets went, so the second
+  // tap of a feeding session lands on the koi themselves — and scaring them there is the whole crowd
+  // bursting outward just as it had settled. A tap on a koi only frightens her in watching mode, where
+  // a tap means "poke the fish" and there is no food to give.
+  if(fishAt(x,y)&&!feedMode){scene.startle(x,y);scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);if(sound.active)sound.tap();return;}
+  scene.startle(x,y);
+  if(!feedMode){scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);sound.tap();return;}
+  const before=simulation.food.length;if(simulation.feed(x,y)){scene.drop(x,y,7*scene.scale,.5);for(const p of simulation.food.slice(before))scene.drop(p.x,p.y,3*scene.scale,.22);if(daily.date!==dayKey())daily={date:dayKey(),count:0};daily.count++;updateMeta();scheduleSave();if(sound.active)sound.plop();}else{scene.drop(x,y,10*scene.scale,.55);toast('鱼食还没吃完，让小鱼慢慢享用吧');}}
 // On a moonlit night the hint points at the reflection: a tap there sets a lantern adrift instead.
 // The moon is only up between sunset and sunrise, so the hint waits for it to rise rather than
 // pointing at empty water on a 月下观鱼 opened by hand in the afternoon.
@@ -584,7 +618,7 @@ function measureCard(){
 // only on screen: it never overwrites the remembered choice, so the button brings back the size the
 // person picked. An open panel counts as use, not idleness.
 const CARD_IDLE=30000;
-let cardIdleTimer=0,cardFolded=false,tipTimer=0,arriveTimer=0;
+let cardIdleTimer=0,cardFolded=false,cardHidden=false,tipTimer=0,arriveTimer=0;
 function armCardIdle(){
   clearTimeout(cardIdleTimer);cardIdleTimer=0;
   if(cardFolded||zen||activePanel||panelMode||document.hidden)return;
@@ -629,6 +663,15 @@ function setCardCollapsed(value,remember=true,auto=false){
   if(changed)measureCard();
   armCardIdle();
 }
+// The menu-bar switch hides the card wholesale in wallpaper mode — even the folded capsule is
+// gone, so the desktop is just the pond. Showing it comes back as the full card, not the pill.
+function setCardHidden(value,remember=true){
+  const hidden=!!value;cardHidden=hidden;
+  if(remember)settings.cardHidden=hidden;
+  document.body.classList.toggle('card-hidden',hidden);
+  if(hidden){hideCardTip();clearTimeout(cardIdleTimer);cardIdleTimer=0;}
+  else {setCardCollapsed(false,false);measureCard();}
+}
 $('#card-toggle').addEventListener('click',()=>{setCardCollapsed(!cardFolded);persist();});
 // Opening is the same move from either door: the chevron, or the clock, which has no panel of its own.
 $('#pill-expand').addEventListener('click',()=>{setCardCollapsed(false);persist();});
@@ -636,7 +679,13 @@ $('#pill-clock').addEventListener('click',()=>{setCardCollapsed(false);persist()
 // The card is as tall as its content, and the content can change: a longer hint, a city name.
 if('ResizeObserver' in window&&cardBody)new ResizeObserver(measureCard).observe(cardBody);
 addEventListener('resize',measureCard,{passive:true});
-setCardCollapsed(settings.cardCollapsed);
+// A wallpaper with a menu-bar toggle starts clean: no card, no capsule. The browser page has no
+// such menu, so it always opens with the card in view.
+if(wallpaperMode){
+  // Default to a clean wallpaper; only a user who explicitly chose "show" keeps the card.
+  const chosen=saved?.settings&&typeof saved.settings.cardHidden==='boolean'?saved.settings.cardHidden:false;
+  setCardCollapsed(true,false);setCardHidden(!chosen,false);
+}else setCardCollapsed(settings.cardCollapsed);
 if(document.fonts?.ready)document.fonts.ready.then(measureCard).catch(()=>{});
 // The corner card can be dragged anywhere on the pond. Its top-right corner is kept as a right/top
 // offset so the fold still opens down and to the left, and the position rides along in the shared save.
@@ -1140,10 +1189,12 @@ function disposePage(){
 function setPausedState(value){paused=!!value;last=0;nextFrameAt=0;syncAudioVisibility();if(!paused&&(renderer||panelMode&&previewCanvas))ensureFrame();}
 // For a host app (the macOS menu-bar item, the Windows tray): switch weather, night or sound, pause the pond, read the current state.
 window.pondControl={
-  set(o={}){if(has(SEASONS,o.season))selectSeason(o.season);if(['sunny','cloudy','rain','snow'].includes(o.weather)){settings.weather=o.weather;settings.autoWeather=false;weatherRequest++;}if(typeof o.night==='boolean')settings.night=o.night;if(typeof o.feedMode==='boolean')setFeedMode(o.feedMode);if(typeof o.soundOn==='boolean'){settings.soundOn=o.soundOn;syncSound();}if(typeof o.zen==='boolean')setZen(o.zen);if(typeof o.find==='string'&&scene)scene.highlight={id:o.find,until:scene.time+5};applyWeather();persist();if(activePanel==='weather')renderWeather();return this.state();},
+  set(o={}){if(has(SEASONS,o.season))selectSeason(o.season);if(['sunny','cloudy','rain','snow'].includes(o.weather)){settings.weather=o.weather;settings.autoWeather=false;weatherRequest++;}if(typeof o.night==='boolean')settings.night=o.night;if(typeof o.feedMode==='boolean')setFeedMode(o.feedMode);if(typeof o.soundOn==='boolean'){settings.soundOn=o.soundOn;syncSound();}if(typeof o.zen==='boolean')setZen(o.zen);if(typeof o.cardCollapsed==='boolean')setCardCollapsed(o.cardCollapsed);if(typeof o.cardHidden==='boolean')setCardHidden(o.cardHidden);if(typeof o.find==='string'&&scene)scene.highlight={id:o.find,until:scene.time+5};applyWeather();persist();if(activePanel==='weather')renderWeather();return this.state();},
   pause(value){setPausedState(value);return this.state();},
-  state(){return{season:settings.season,weather:settings.weather,night:settings.night,autoWeather:settings.autoWeather,feedMode,soundOn:panelMode?settings.soundOn:sound.active,paused};}
+  toggleCard(){setCardHidden(!cardHidden,true);persist();return this.state();},
+  state(){return{season:settings.season,weather:settings.weather,night:settings.night,autoWeather:settings.autoWeather,feedMode,soundOn:panelMode?settings.soundOn:sound.active,paused,cardCollapsed:cardFolded,cardHidden};}
 };
+window.__pondDebug={get scene(){return scene},get simulation(){return simulation},get renderer(){return renderer}};
 window.__pondReady=true;
 window.dispatchEvent(new Event('pond-ready'));
 // The Windows host reports a tap in raw device px: once the wallpaper window lives inside the desktop,

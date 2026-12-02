@@ -280,6 +280,10 @@
   function shellSprite(v, ppu) {
     const T = TURTLES[v], W = 50, H = 42, c = canvas(W * ppu, H * ppu), ctx = c.getContext('2d');
     const img = ctx.createImageData(c.width, c.height), d = img.data, n = valueNoise(v * 31 + 5);
+    // 侧壁：壳顶下面那一圈厚度。整块按暗部着色，画的时候垫在壳顶下面、往下偏两三个像素，
+    // 露出来的下缘就是壳的侧壁。没有它，从上方看下去龟壳就是一张贴在水上的饼。
+    const rimC = canvas(W * ppu, H * ppu), rimCtx = rimC.getContext('2d');
+    const rimImg = rimCtx.createImageData(c.width, c.height), rim = rimImg.data;
     const base = hex(T.shell), light = hex(T.light), seam = hex(T.seam), line = hex(T.line);
     const centers = [[14.8, 0], [7.4, 0], [0, 0], [-7.8, 0], [-14.6, 0]];
     for (const [x, y] of [[11.7, 10.2], [4.2, 11], [-4.4, 11.2], [-11.7, 10.4]]) { centers.push([x, y], [x, -y]); }
@@ -310,12 +314,20 @@
       c0 = mix(c0, line[0], warm); c1 = mix(c1, line[1], warm); c2 = mix(c2, line[2], warm);
       c0 = mix(c0, seam[0], s * .68); c1 = mix(c1, seam[1], s * .68); c2 = mix(c2, seam[2], s * .68);
       const nz = Math.sqrt(Math.max(0, 1 - Math.min(1, rr * .96) ** 2)), keel = v === 1 ? smooth(1.2, 0, Math.abs(y)) * .12 + smooth(1.1, 0, Math.abs(Math.abs(y) - 9.5)) * .08 : 0;
-      const lit = (.75 + .25 * Math.pow(nz, .7) - y / ry * .055 - x / rx * .025) * (1 - .18 * smooth(.92, 1.02, rr)) + keel * .5;
-      const gloss = Math.exp(-(((x + 4) / 14) ** 2 + ((y + 4) / 10) ** 2)) * .035;
+      // 这里只画材质，不烘方向光：圆顶的明暗由渲染器按半球法线实时算（gl.js 的圆顶分支），
+      // 太阳一动、云一飘，壳上的光就跟着动。烘死一层固定方向的亮部，壳就成了贴在水上的一张画。
+      // 留下的只有沿壳缘的环境遮蔽，让贴图的轮廓和几何对得上。
+      const dome = Math.pow(nz, .55);
+      const lit = (1 - .17 * smooth(.9, 1.02, rr)) + keel * .5;
+      const gloss = 0;
       d[j] = Math.min(255, c0 * lit + gloss * 236); d[j + 1] = Math.min(255, c1 * lit + gloss * 240); d[j + 2] = Math.min(255, c2 * lit + gloss * 206); d[j + 3] = cov * 255;
+      // 侧壁用壳自己的颜色压暗：靠壳顶那一侧还受一点光，越往下缘越黑。
+      const wall = (.66 + .24 * dome) * (1 - .22 * smooth(.75, 1, rr));
+      rim[j] = Math.min(255, c0 * wall); rim[j + 1] = Math.min(255, c1 * wall); rim[j + 2] = Math.min(255, c2 * wall); rim[j + 3] = cov * 255;
     }
     ctx.putImageData(img, 0, 0);
-    return { canvas: c, ppu, px: .5, py: .5 };
+    rimCtx.putImageData(rimImg, 0, 0);
+    return { canvas: c, ppu, px: .5, py: .5, rim: rimC };
   }
   function skinPaint(ctx, T, path, len, stripes) {
     ctx.fillStyle = T.skin; ctx.fill(path);
@@ -325,13 +337,16 @@
     // Small, irregular skin scales remain subtle at pond size.
     ctx.fillStyle = 'rgba(32,56,36,.11)';
     for (let x = 2; x < len; x += 1.4) for (let y = -4; y <= 4; y += 1.3) { ctx.beginPath(); ctx.ellipse(x + hash(x * 7 + y) * .45, y, .24, .18, 0, 0, TAU); ctx.fill(); }
-    const g = ctx.createLinearGradient(0, -6, 0, 6); g.addColorStop(0, 'rgba(30,47,29,.16)'); g.addColorStop(.35, 'rgba(247,239,201,.14)'); g.addColorStop(1, 'rgba(30,47,29,.24)');
+    // 背部受光、腹面在阴影里：脖子和四肢是圆的，不是一片剪影。
+    const g = ctx.createLinearGradient(0, -6, 0, 6); g.addColorStop(0, 'rgba(30,47,29,.26)'); g.addColorStop(.34, 'rgba(247,239,201,.22)'); g.addColorStop(1, 'rgba(30,47,29,.3)');
     ctx.fillStyle = g; ctx.fillRect(-3, -8, len + 6, 16);
     ctx.restore();
     ctx.strokeStyle = 'rgba(33,53,34,.3)'; ctx.lineWidth = .28; ctx.stroke(path);
   }
   function turtleSprites(v, ppu = 4) {
-    const T = TURTLES[v], parts = { shell: shellSprite(v, ppu) };
+    const T = TURTLES[v], shell = shellSprite(v, ppu), parts = { shell };
+    // Rim is the shell's side wall, drawn underneath and a few pixels down (see Turtle.draw).
+    if (shell.rim) parts.shellRim = { canvas: shell.rim, ppu, px: .5, py: .5 };
     // Head with neck, pivot at the neck root, snout toward +x.
     let c = canvas(19 * ppu, 12 * ppu), ctx = c.getContext('2d'); ctx.scale(ppu, ppu); ctx.translate(1, 6); ctx.scale(1.12, 1.12);
     let p = new Path2D(); p.moveTo(0, -2.35); p.bezierCurveTo(3, -2.6, 5.3, -4.1, 9, -4.1); p.bezierCurveTo(12.2, -4.2, 14.9, -2.8, 15.5, -1.25); p.bezierCurveTo(16.1, -.5, 16.1, .5, 15.5, 1.25); p.bezierCurveTo(14.9, 2.8, 12.2, 4.2, 9, 4.1); p.bezierCurveTo(5.3, 4.1, 3, 2.6, 0, 2.35); p.closePath();
@@ -462,38 +477,67 @@
   ];
   function crabSprites(v, ppu = 6) {
     const C = CRABS[v], out = {};
-    // Carapace: a broad rounded trapezoid, wider at the front, with the H-shaped groove, granules and stalked eyes.
-    { const c = canvas(12 * ppu, 14 * ppu), x = c.getContext('2d'); x.scale(ppu, ppu); x.translate(6, 7);
-      const p = new Path2D(); p.moveTo(4.9, -5.6); p.bezierCurveTo(5.6, -3, 5.4, 3, 4.9, 5.6); p.bezierCurveTo(2.4, 6.4, -2.6, 5.6, -4.4, 3.4); p.bezierCurveTo(-5.4, 1.4, -5.4, -1.4, -4.4, -3.4); p.bezierCurveTo(-2.6, -5.6, 2.4, -6.4, 4.9, -5.6); p.closePath();
-      const g = x.createRadialGradient(1, -1, .5, 0, 0, 6.6); g.addColorStop(0, C.light); g.addColorStop(.55, C.shell); g.addColorStop(1, C.groove);
-      x.fillStyle = g; x.fill(p);
+    // 甲壳：横宽、前后窄，这是从上方看真螃蟹的比例（12 宽 × 9 长，原来做成了 12×14 的长条，
+    // 加上八条细腿就成了蜘蛛）。前缘（眼、钳）朝 +x。
+    // 明暗不在这里烘：圆顶的光由渲染器按半球法线算（和龟壳同一条路，见 gl.js 的圆顶分支），
+    // 这里只画壳的材质——甲缘的厚度、颗粒、H 形的沟。
+    { const c = canvas(12 * ppu, 10 * ppu), x = c.getContext('2d'); x.scale(ppu, ppu); x.translate(6, 5);
+      const p = new Path2D();
+      p.moveTo(4.9, -3.3); p.bezierCurveTo(5.4, -1.2, 5.4, 1.2, 4.9, 3.3);
+      p.bezierCurveTo(3.0, 4.5, -2.2, 4.6, -4.4, 2.9);
+      p.bezierCurveTo(-5.5, 1.5, -5.5, -1.5, -4.4, -2.9);
+      p.bezierCurveTo(-2.2, -4.6, 3.0, -4.5, 4.9, -3.3);
+      p.closePath();
+      x.fillStyle = C.shell; x.fill(p);
+      // 底色提到 shell 和 light 之间：明暗交给渲染器的圆顶光照，贴图只负责"本色"，
+      // 直接用最暗的 shell 色打底，壳会比原来整体黑一档。
+      x.fillStyle = C.light; x.globalAlpha = .45; x.fill(p); x.globalAlpha = 1;
       x.save(); x.clip(p);
+      // 甲缘的厚度：沿轮廓往里描一道暗边，壳才不是一张纸片。
+      x.strokeStyle = C.groove; x.globalAlpha = .38; x.lineWidth = 1; x.stroke(p);
+      x.globalAlpha = 1;
       const n = valueNoise(v * 31 + 5);
-      for (let i = 0; i < 60; i++) { const a = n(i * .7, 1.3) * TAU, r = Math.sqrt(n(3.1, i * .9)) * 5.2; x.beginPath(); x.arc(Math.cos(a) * r * .9, Math.sin(a) * r, .22 + n(i, 7) * .2, 0, TAU); x.fillStyle = n(i, 2) > .5 ? 'rgba(255,230,190,.16)' : 'rgba(30,10,4,.18)'; x.fill(); }
+      for (let i = 0; i < 60; i++) { const a = n(i * .7, 1.3) * TAU, r = Math.sqrt(n(3.1, i * .9)) * 4.2; x.beginPath(); x.arc(Math.cos(a) * r * .95, Math.sin(a) * r * .72, .22 + n(i, 7) * .2, 0, TAU); x.fillStyle = n(i, 2) > .5 ? 'rgba(255,230,190,.16)' : 'rgba(30,10,4,.18)'; x.fill(); }
       x.strokeStyle = C.groove; x.globalAlpha = .55; x.lineWidth = .32;
-      x.beginPath(); x.moveTo(-.4, -2.6); x.quadraticCurveTo(.4, 0, -.4, 2.6); x.moveTo(1.8, -2.2); x.quadraticCurveTo(.2, -1.4, -1.8, -2.2); x.moveTo(1.8, 2.2); x.quadraticCurveTo(.2, 1.4, -1.8, 2.2); x.stroke();
+      x.beginPath(); x.moveTo(-.4, -1.9); x.quadraticCurveTo(.4, 0, -.4, 1.9); x.moveTo(1.7, -1.6); x.quadraticCurveTo(.2, -1, -1.7, -1.6); x.moveTo(1.7, 1.6); x.quadraticCurveTo(.2, 1, -1.7, 1.6); x.stroke();
       x.globalAlpha = 1; x.restore();
       x.strokeStyle = 'rgba(20,8,4,.5)'; x.lineWidth = .28; x.stroke(p);
-      for (const s of [-1, 1]) { x.beginPath(); x.ellipse(5.4, s * 2.2, .8, .6, 0, 0, TAU); x.fillStyle = C.eye; x.fill(); x.beginPath(); x.arc(5.6, s * 2.2 - .2, .2, 0, TAU); x.fillStyle = 'rgba(255,255,255,.7)'; x.fill(); }
-      out.body = { canvas: c, ppu, px: .5, py: .5 }; }
-    // Walking leg: a stout upper segment out from the body, then a knee bending back toward the tail
-    // and a dark pointed tip; the pivot is the root. In sprite space +y is toward the crab's rear on either side.
-    { const c = canvas(9 * ppu, 5 * ppu), x = c.getContext('2d'); x.scale(ppu, ppu); x.translate(0, 1.4); x.lineCap = 'round'; x.lineJoin = 'round';
-      x.strokeStyle = C.leg; x.lineWidth = 1.25; x.beginPath(); x.moveTo(.3, 0); x.lineTo(4.4, -.25); x.stroke();
-      x.lineWidth = .9; x.beginPath(); x.moveTo(4.4, -.25); x.lineTo(7, 1.7); x.stroke();
-      x.strokeStyle = C.groove; x.lineWidth = .55; x.beginPath(); x.moveTo(6.6, 1.4); x.lineTo(8.1, 3); x.stroke();
-      x.fillStyle = C.light; x.beginPath(); x.arc(4.4, -.25, .5, 0, TAU); x.fill();
-      x.strokeStyle = 'rgba(255,230,190,.25)'; x.lineWidth = .3; x.beginPath(); x.moveTo(.6, -.4); x.lineTo(4, -.6); x.stroke();
-      out.leg = { canvas: c, ppu, px: 0, py: 1.4 / 5 }; }
+      // 眼柱：一点点凸出前缘，不是画在甲壳上的两个点。
+      for (const s of [-1, 1]) {
+        x.strokeStyle = C.leg; x.lineWidth = .5; x.beginPath(); x.moveTo(4.6, s * 2.1); x.lineTo(5.3, s * 2.3); x.stroke();
+        x.beginPath(); x.ellipse(5.5, s * 2.35, .82, .62, 0, 0, TAU); x.fillStyle = C.eye; x.fill();
+        x.beginPath(); x.arc(5.75, s * 2.35 - .2, .21, 0, TAU); x.fillStyle = 'rgba(255,255,255,.75)'; x.fill();
+      }
+      out.body = { canvas: c, ppu, px: .5, py: .5 };
+      // 甲壳的侧缘：同一副轮廓填暗色，画的时候垫在壳下面往下偏一个像素，
+      // 露出来的下缘就是壳的厚度。螃蟹只有十几个像素，没有这一圈，壳就是一枚圆贴纸。
+      { const rc = canvas(12 * ppu, 10 * ppu), rx = rc.getContext('2d'); rx.scale(ppu, ppu); rx.translate(6, 5);
+        rx.fillStyle = C.groove; rx.fill(p);
+        out.rim = { canvas: rc, ppu, px: .5, py: .5 }; } }
+    // 走路的腿：上节粗、向外伸，到膝盖折回身体后方，末端是深色的尖。
+    // 原来是一条 1.25 宽的细折线，放大看像蜘蛛腿；现在加粗、加关节的亮结和上缘的高光，
+    // 一条腿才有"节"的圆柱感。枢轴在根部，sprite 空间的 +y 指向螃蟹那一侧的后方。
+    { const c = canvas(8 * ppu, 5 * ppu), x = c.getContext('2d'); x.scale(ppu, ppu); x.translate(0, 1.3); x.lineCap = 'round'; x.lineJoin = 'round';
+      x.strokeStyle = C.leg; x.lineWidth = 1.7; x.beginPath(); x.moveTo(.3, 0); x.lineTo(3.5, -.3); x.stroke();
+      x.lineWidth = 1.1; x.beginPath(); x.moveTo(3.5, -.3); x.lineTo(5.2, 1.5); x.stroke();
+      x.strokeStyle = C.groove; x.lineWidth = .66; x.beginPath(); x.moveTo(5, 1.25); x.lineTo(6.2, 2.5); x.stroke();
+      // 上缘的高光一直走到第二节，腿才不是一根铁丝。
+      x.strokeStyle = 'rgba(255,230,190,.3)'; x.lineWidth = .4;
+      x.beginPath(); x.moveTo(.5, -.6); x.lineTo(3.3, -.9); x.stroke();
+      x.beginPath(); x.moveTo(3.9, -.55); x.lineTo(4.9, .5); x.stroke();
+      x.fillStyle = C.light; x.beginPath(); x.arc(3.5, -.3, .58, 0, TAU); x.fill();
+      out.leg = { canvas: c, ppu, px: 0, py: 1.3 / 5 }; }
     // Claw: a short arm and a heavy pincer, pale at the finger tips; drawn for the right side, mirrored for the left.
-    { const c = canvas(9 * ppu, 6 * ppu), x = c.getContext('2d'); x.scale(ppu, ppu); x.translate(.2, 3);
-      x.strokeStyle = C.claw; x.lineCap = 'round'; x.lineWidth = 1.1; x.beginPath(); x.moveTo(0, 0); x.lineTo(3, .4); x.stroke();
-      const palm = x.createLinearGradient(3, -1.6, 3, 2.4); palm.addColorStop(0, C.light); palm.addColorStop(1, C.claw);
-      x.fillStyle = palm; x.beginPath(); x.ellipse(4.6, .5, 2, 1.55, -.15, 0, TAU); x.fill();
+    { const c = canvas(10 * ppu, 7 * ppu), x = c.getContext('2d'); x.scale(ppu, ppu); x.translate(.2, 3.5);
+      x.strokeStyle = C.claw; x.lineCap = 'round'; x.lineWidth = 1.35; x.beginPath(); x.moveTo(0, 0); x.lineTo(2.6, .5); x.stroke();
+      // 螯掌：中间高两边低，指尖发白。螃蟹离远了就靠这两个东西认出来，得做大一点。
+      const palm = x.createLinearGradient(2.8, -2.4, 2.8, 2.8); palm.addColorStop(0, C.light); palm.addColorStop(1, C.claw);
+      x.fillStyle = palm; x.beginPath(); x.ellipse(4.9, .6, 2.5, 1.95, -.12, 0, TAU); x.fill();
+      x.strokeStyle = 'rgba(30,10,4,.35)'; x.lineWidth = .24; x.beginPath(); x.ellipse(4.9, .6, 2.5, 1.95, -.12, 0, TAU); x.stroke();
+      x.strokeStyle = 'rgba(255,230,190,.28)'; x.lineWidth = .3; x.beginPath(); x.ellipse(4.7, .1, 1.9, 1.2, -.12, Math.PI * 1.05, Math.PI * 1.95); x.stroke();
       x.fillStyle = C.tip;
-      x.beginPath(); x.moveTo(6, -.5); x.quadraticCurveTo(8.4, -1.2, 8.6, .2); x.quadraticCurveTo(7.6, -.1, 6.2, .3); x.closePath(); x.fill();
-      x.beginPath(); x.moveTo(6, 1.2); x.quadraticCurveTo(8, 2.1, 8.3, .9); x.quadraticCurveTo(7.3, 1, 6.1, .6); x.closePath(); x.fill();
-      x.strokeStyle = 'rgba(30,10,4,.35)'; x.lineWidth = .22; x.beginPath(); x.ellipse(4.6, .5, 2, 1.55, -.15, 0, TAU); x.stroke();
+      x.beginPath(); x.moveTo(6.6, -.7); x.quadraticCurveTo(9.4, -1.5, 9.6, .25); x.quadraticCurveTo(8.4, -.1, 6.8, .2); x.closePath(); x.fill();
+      x.beginPath(); x.moveTo(6.6, 1.5); x.quadraticCurveTo(9, 2.5, 9.3, 1.05); x.quadraticCurveTo(8.1, 1.2, 6.7, .75); x.closePath(); x.fill();
       out.claw = { canvas: c, ppu, px: .02, py: .5 }; }
     return out;
   }

@@ -4,6 +4,9 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const core=require('../core.js');
 const drifters=require('../assets/drifting-flora.json');
+
+// The four painted seasons. The Dragon Gate scene is a separate scene, not a season.
+const SEASONS4 = ['spring', 'summer', 'autumn', 'winter'];
 const context={window:{PondCore:core,POND_DRIFTERS:drifters},ImageData:class{constructor(w,h){this.width=w;this.height=h;this.data=new Uint8ClampedArray(w*h*4);}}};
 for(const file of ['gl.js','art.js','scene.js'])vm.runInNewContext(fs.readFileSync(require.resolve(`../${file}`),'utf8'),context);
 const {fitBed,bedToScreen}=context.window.PondGL;
@@ -23,7 +26,7 @@ test('4K 底图只在 file:// 页面内嵌为 JPEG q90，http(s) 直接加载无
   const bed={window:{}},context={window:{}};
   vm.runInNewContext(fs.readFileSync(require.resolve('../assets/pond-bed.js'),'utf8'),bed);
   vm.runInNewContext(fs.readFileSync(require.resolve('../assets/pond-data.js'),'utf8'),context);
-  assert.equal(bed.window.POND_IMAGES && Object.keys(bed.window.POND_IMAGES).length,4);
+  assert.equal(bed.window.POND_IMAGES && Object.keys(bed.window.POND_IMAGES).length,Object.keys(core.SEASONS).length);
   assert.ok(!('POND_IMAGES' in context.window),'启动即解析的 pond-data.js 不再夹杂底图');
   assert.ok(fs.statSync(require.resolve('../assets/pond-data.js')).size<4e6,'pond-data.js 只保留荷花与花叶');
   const index=fs.readFileSync(require.resolve('../index.html'),'utf8');
@@ -121,7 +124,7 @@ for(const [w,h,turn] of [[1280,720,true],[390,844,true],[390,844,false]])test(`$
   const rnd=core.randomSeed(292),sim=new core.PondSimulation([],w,h,rnd,[],false);
   const R={imageToScreen:(x,y)=>[x,y],drop(){}};
   const scene=new PondScene(R,sim,rnd);
-  for(const season of Object.keys(core.SEASONS)){
+  for(const season of SEASONS4){
     R.imageToScreen=layout(season,w,h,turn).imageToScreen;
     scene.setSeason(season);scene.layout(w,h);
     const visible=scene.drifters.filter(p=>p.visible),starts=visible.map(p=>[p.x,p.y,p.a]);
@@ -163,7 +166,7 @@ test('各季节独立标注石头，夏秋冬旧春季石头位置成为可游�
     const rock=core.POND_MAPS[season].rocks[0];
     return rock.reduce((p,[u,v])=>[p[0]+u/rock.length,p[1]+v/rock.length],[0,0]).map((v,i)=>v*(i?1440:2560));
   };
-  for(const season of Object.keys(core.SEASONS)){
+  for(const season of SEASONS4){
     const {habitat}=layout(season,2560,1440);
     assert.equal(habitat.contains(...rockCenter(season)),false);
     assert.equal(habitat.contains(1280,720,40),true);
@@ -173,7 +176,7 @@ test('各季节独立标注石头，夏秋冬旧春季石头位置成为可游�
 });
 
 test('四季上方露出水面的石头不属于水域，周围仍是可游水面',()=>{
-for(const season of Object.keys(core.SEASONS)){
+for(const season of SEASONS4){
     const {habitat}=layout(season,2560,1440);
     for(const rock of core.POND_MAPS[season].rocks){
       const [u,v]=rock.reduce((s,p)=>[s[0]+p[0]/rock.length,s[1]+p[1]/rock.length],[0,0]);
@@ -211,7 +214,7 @@ for(const [w,h,turn] of [[1280,720,true],[390,844,true],[390,844,false]]){
     const rnd=core.randomSeed(73),sim=new core.PondSimulation([],w,h,rnd,[],false);
     const R={imageToScreen:(x,y)=>[x,y],drop(){}};
     const scene=new PondScene(R,sim,rnd);
-    for(const season of Object.keys(core.SEASONS)){
+    for(const season of SEASONS4){
       R.imageToScreen=layout(season,w,h,turn).imageToScreen;
       scene.setSeason(season);scene.layout(w,h);scene.setLook('rain',false,undefined,{rainAmount:1});scene.look.rainK=1;
       const xs=[];

@@ -1,7 +1,7 @@
 // Everything alive in the pond besides the simulation: koi drawing, turtles, frogs, butterflies, petals, weather.
 (function (root) {
   'use strict';
-  const { PALETTES, fishPalette, BODY, POND_MAPS, PondHabitat, clamp, wrap, fishPose, updateSpine, randomSeed } = root.PondCore;
+  const { PALETTES, fishPalette, BODY, POND_MAPS, PondHabitat, clamp, wrap, fishPose, updateSpine, randomSeed, surfaceView, creatureView } = root.PondCore;
   const { halfWidth, girthOf } = root.PondArt;
   const TAU = Math.PI * 2;
   // The moon takes this long to clear the bank at either end of the night, so it appears and
@@ -26,7 +26,10 @@
     spring:FLOATERS,
     summer:[[100,360,107,'r',122],[983,96,95,'r',105],[1261,107,92,'r',116],[1665,718,115,'r',75],[1056,1135,84,'r',60]],
     autumn:[[135,338,116,'r',101],[981,107,103,'r',103],[1263,110,94,'r',112],[1562,752,126,'r',74],[1123,1133,74,'r',43]],
-    winter:[[98,318,102,'r',109],[981,105,96,'r',105],[1253,105,92,'r',114],[1596,712,138,'r',102],[1123,1135,93,'r',58]]
+    winter:[[98,318,102,'r',109],[981,105,96,'r',105],[1253,105,92,'r',114],[1596,712,138,'r',102],[1123,1135,93,'r',58]],
+    // The gate's stone plinths are foreground: without a floater for each of them, a koi swimming
+    // behind a plinth was drawn over the rock. The dry-land mask clips each ellipse to the real stone.
+    dragon:[[1415,471,135,'r',68,0],[1605,507,62,'r',56,0]]
   };
   for(const season of ['summer','autumn','winter'])seasonalFloaters[season]=seasonalFloaters[season].map(([x,y,rx,kind,ry=rx])=>[x*1.25,y*1.25,rx*1.25,kind,ry*1.25]);
   // A small lotus patch in the lower-left water, following the plant's annual cycle.
@@ -35,7 +38,8 @@
     spring: [['lotusLeaf',-52,10,.54,-.4],['lotusLeaf',0,28,.7,.35],['lotusLeaf',45,-9,.46,-.9],['lotusLeaf',-10,-25,.35,.8]],
     summer: [['lotusLeaf',-65,13,.9,-.4],['lotusLeaf',4,35,1,.35],['lotusLeaf',65,7,.88,-.8],['lotusLeaf',4,-29,.82,.8],['lotusLeaf',-41,-32,.65,-1],['lotusFlower',-13,18,.82,.12],['lotusBud',58,-4,.75,.3]],
     autumn: [['lotusYellowLeaf',-57,17,.9,-.4],['lotusYellowLeaf',13,33,.88,.35],['lotusDryLeaf',60,4,.7,-.8],['lotusPod',-15,-4,.86,-.14],['lotusPod',47,-19,.64,.25]],
-    winter: [['lotusDryLeaf',-53,25,.7,-.4],['lotusDryLeaf',32,32,.54,.4],['lotusStem',-22,25,.95,-.1],['lotusStem',55,22,.73,.2],['lotusDryPod',-24,7,.74,-.22],['lotusDryPod',35,9,.62,.18]]
+    winter: [['lotusDryLeaf',-53,25,.7,-.4],['lotusDryLeaf',32,32,.54,.4],['lotusStem',-22,25,.95,-.1],['lotusStem',55,22,.73,.2],['lotusDryPod',-24,7,.74,-.22],['lotusDryPod',35,9,.62,.18]],
+    dragon: []
   };
   // Seconds the summer bud takes to open into a second flower: slow enough to read as a lotus
   // opening, not as a sprite swap.
@@ -49,10 +53,11 @@
     spring: { butterflies: [0, 1], dragonflies: [0], fireflies: 0 },
     summer: { butterflies: [0, 1, 2], dragonflies: [0, 1], fireflies: 60 },
     autumn: { butterflies: [1], dragonflies: [0], fireflies: 0 },
-    winter: { butterflies: [], dragonflies: [], fireflies: 0 }
+    winter: { butterflies: [], dragonflies: [], fireflies: 0 },
+    dragon: { butterflies: [], dragonflies: [], fireflies: 0 }
   };
   // Frogs have been retired from the pond; the sprite code stays for the atlas tests.
-  const SEASONAL_FROGS = { spring: 0, summer: 0, autumn: 0, winter: 0 };
+  const SEASONAL_FROGS = { spring: 0, summer: 0, autumn: 0, winter: 0, dragon: 0 };
   function floaterDefinitions(season) {
     const drifters = root.POND_DRIFTERS?.[season] || [];
     return (seasonalFloaters[season] || FLOATERS).filter(f => f[3] !== 'f' || f[2] > 25 || !drifters.some(d => Math.hypot(d.ix-f[0],d.iy-f[1]) < Math.max(d.w,d.h)));
@@ -88,9 +93,31 @@
     // Preserve its original pixels instead of refracting water over the rocks.
     const path=points=>{ctx.beginPath();points.forEach(([u,v],i)=>i?ctx.lineTo(u*c.width,v*c.height):ctx.moveTo(u*c.width,v*c.height));ctx.closePath();};
     ctx.fillStyle='rgb(255,0,0)';ctx.fillRect(0,0,c.width,c.height);
-    ctx.globalCompositeOperation='destination-out';path(map.water);ctx.fill();
-    ctx.globalCompositeOperation='source-over';
-    for(const rock of map.rocks){path(rock);ctx.fill();}
+    // 黑 = 水，红 = 干岸。用模糊填充把岸边过渡开：标注轮廓和画出来的岸线总有 1-2px 出入，
+    // 硬切会让焦散、干岸的模糊/压暗和涟漪的边界沿着一条可见的折线突然停住。
+    // 红底是不透明的，所以糊出来的半透明边缘落上去就是「暗红」，red 通道平滑地从 0 爬到 255；
+    // 着色器只读 .r，这样不用改任何 shader 就能拿到渐变。不支持 canvas filter 时退化成硬边。
+    const feather = ctx.filter !== undefined ? Math.max(2, Math.round(c.width * .003)) : 0;
+    if (feather) ctx.filter = `blur(${feather}px)`;
+    ctx.fillStyle='rgb(0,0,0)';
+    for(const w of (map.waters||[map.water])){path(w);ctx.fill();}
+    if (feather) ctx.filter='none';
+    // 水面在水边是贴着画布裁掉的（左 edge 和底边）：那段轮廓不是真岸线，糊出来的暗边要补回实心水，
+    // 否则画面左/下会多出一圈 7-8px 的假暗角。
+    if (feather) {
+      const band = feather * 2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0,0,c.width,band);ctx.rect(0,c.height-band,c.width,band);
+      ctx.rect(0,0,band,c.height);ctx.rect(c.width-band,0,band,c.height);
+      ctx.clip();
+      for(const w of (map.waters||[map.water])){path(w);ctx.fill();}
+      ctx.restore();
+    }
+    // 石头和遮挡画在水之后：它们是硬边物体，焦散就该停在石头上。
+    // 前景结构（龙门柱子、石拱）也在这个掩膜里，锦鲤、乌龟、鱼食从后面过就会被压暗糊掉。
+    ctx.fillStyle='rgb(255,0,0)';
+    for(const rock of [...(map.rocks||[]),...(map.occluders||[])]){path(rock);ctx.fill();}
     for (const f of defs) {
       // Rocks belong to the traced bank/rock polygons above. Their weather-effect
       // ellipses are only drawing bounds, not extra patches of dry land.
@@ -216,15 +243,25 @@
       this.neck += ((this.surfaced > 0 ? 1.25 : resting ? .75 : 1) - this.neck) * Math.min(1, dt * 1.5);
     }
     headPos(w, h, scale) { const s = scale * this.size, d = (20 + 10 * this.neck) * s; return [this.x * w + Math.cos(this.angle) * d, this.y * h + Math.sin(this.angle) * d]; }
-    draw(R, w, h, scale, look) {
-      const S = R.sprites, v = this.variant, s = scale * this.size * (1 + (.5 - this.depth) * .08), x = this.x * w, y = this.y * h, a = this.angle, c = Math.cos(a), si = Math.sin(a);
-      const fogA = .03 + this.depth * .3, fog = [look.water[0], look.water[1], look.water[2], fogA];
-      const at = (lx, ly) => [x + (lx * c - ly * si) * s, y + (lx * si + ly * c) * s];
-      const off = (6 + (1 - this.depth) * 26) * scale, dx = look.shadowDir[0] * off, dy = look.shadowDir[1] * off, sh = [0, 0, 0, .7 - (1 - this.depth) * .18], blur = [(1 - this.depth) * 1.1, 0, 0, 0];
+    draw(R, w, h, scale, look, view) {
+      // A turtle high up the pond is further from the eye: draw her smaller, a little hazier and
+      // slightly foreshortened, with a shorter shadow, just like a ripple or a pellet up there.
+      const vw = view || { k: 1, squash: 1 }, S = R.sprites, v = this.variant;
+      const s = scale * this.size * (1 + (.5 - this.depth) * .08) * vw.k, sy = s * vw.squash;
+      const x = this.x * w, y = this.y * h, a = this.angle, c = Math.cos(a), si = Math.sin(a);
+      const fogA = .03 + this.depth * (vw.flat ? .42 : .3) + Math.max(0, 1 - vw.k) * .12, fog = [look.water[0], look.water[1], look.water[2], fogA];
+      const at = (lx, ly) => [x + (lx * c - ly * si) * s, y + (lx * si + ly * c) * sy];
+      // On the Dragon Gate's shallow run a turtle rests on the stones under a hand's depth of
+      // water: her shadow has to sit right beneath her, or she reads as a sticker floating on top.
+      const off = (6 + (1 - this.depth) * (vw.flat ? 9 : 26)) * scale * vw.k, dx = look.shadowDir[0] * off, dy = look.shadowDir[1] * off,
+        sh = [0, 0, 0, (vw.flat ? .52 : .7) - (1 - this.depth) * .18], blur = [(1 - this.depth) * (vw.flat ? 1.6 : 1.1), 0, 0, 0];
+      // Water absorbs the warm end of the spectrum first, so a submerged shell reads cooler and a
+      // touch darker than the same shell in air. Without that shift the sprite looks pasted on.
+      const shellTint = vw.flat ? [.84, .93, .99, 1] : undefined;
       const part = (name, lx, ly, ang, flip) => {
         const [px, py] = at(lx, ly);
-        R.sprite('under', S[`turtle${v}_${name}`], px, py, a + ang, s, flip ? -s : s, undefined, fog);
-        R.sprite('shadow', S[`turtle${v}_${name}`], px + dx, py + dy, a + ang, s, flip ? -s : s, sh, blur);
+        R.sprite('under', S[`turtle${v}_${name}`], px, py, a + ang, s, flip ? -sy : sy, shellTint, fog);
+        R.sprite('shadow', S[`turtle${v}_${name}`], px + dx, py + dy, a + ang, s, flip ? -sy : sy, sh, blur);
       };
       const swim = this.rest > 0 || this.surfaced > 0 ? .25 : 1, st = this.stroke;
       for (const side of [1, -1]) {
@@ -234,7 +271,17 @@
       }
       part('tail', -20.5, 0, Math.PI + Math.sin(st * .5) * .25, false);
       part('head', 16 + 3.5 * this.neck, 0, this.look, false);
-      part('shell', 0, 0, 0, false);
+      // 壳的侧壁先垫一层：往下、往背光那侧偏两三个像素，露出来的下缘就是壳的厚度。
+      // 只画壳顶的话，从上方看下来是一块贴在水上的饼；有了这层，壳才像个立在水里的圆顶。
+      const rimSprite = S[`turtle${v}_shellRim`];
+      if (rimSprite) {
+        const rimX = x - look.shadowDir[0] * 1.1 * s, rimY = y + 2.1 * s * vw.squash;
+        R.sprite('under', rimSprite, rimX, rimY, a, s * 1.015, sy * 1.015, shellTint, fog);
+      }
+      // 壳交给渲染器按半球法线打光：太阳、云影、夜色都会落到壳上，不再是一张画好的饼。
+      const [hx, hy] = at(0, 0);
+      R.sprite('under', S[`turtle${v}_shell`], hx, hy, a, s, sy, shellTint, fog, .55);
+      R.sprite('shadow', S[`turtle${v}_shell`], hx + dx, hy + dy, a, s, sy, sh, blur);
     }
   }
 
@@ -407,20 +454,28 @@
       const lit = [look.bright * look.tint[0] * A, look.bright * look.tint[1] * A, look.bright * look.tint[2] * A, A];
       const at = (lx, ly) => [this.x + (lx * c - ly * si) * s, this.y + (lx * si + ly * c) * s];
       const moving = this.speed > 2 * scale, sh = [0, 0, 0, .34 * A], od = 3.4 * scale;
-      R.sprite('surface', S[`crab${v}_body`], this.x + look.shadowDir[0] * od, this.y + look.shadowDir[1] * od, a, s * 1.08, s * 1.08, sh);
+      // 影子换成一片压扁的柔影。原来是把甲壳放大 1.08 再涂黑，看着像壳下面又长了一层壳。
+      R.sprite('surface', S.dot, this.x + look.shadowDir[0] * od, this.y + look.shadowDir[1] * od, a, s * 15, s * 11, sh);
       // Four walking legs a side; while scuttling they swing in two alternating sets.
       for (const side of [1, -1]) for (let i = 0; i < 4; i++) {
-        const [px, py] = at(1.9 - i * 1.35, side * 3.6), swing = moving ? Math.sin(this.walk + (i % 2) * Math.PI + (side > 0 ? 0 : Math.PI / 2)) * .32 : Math.sin(scale + i) * .03;
-        const ang = a + side * (Math.PI / 2 + (i - 1.3) * .36 + swing);
+        const [px, py] = at(2.4 - i * 1.45, side * 4.3), swing = moving ? Math.sin(this.walk + (i % 2) * Math.PI + (side > 0 ? 0 : Math.PI / 2)) * .32 : Math.sin(scale + i) * .03;
+        const ang = a + side * (Math.PI / 2 + (i - 1.3) * .32 + swing);
         R.sprite('surface', S[`crab${v}_leg`], px + look.shadowDir[0] * od * .6, py + look.shadowDir[1] * od * .6, ang, s, side * s, [0, 0, 0, .22 * A]);
         R.sprite('surface', S[`crab${v}_leg`], px, py, ang, s, side * s, lit);
       }
       // Claws held forward; one lifts and waves now and then.
       for (const side of [1, -1]) {
-        const [px, py] = at(4.4, side * 2.5), raise = side > 0 && this.waveT > 0 ? Math.sin((1.2 - this.waveT) * 9) * .5 * Math.min(1, this.waveT * 3) : 0;
-        R.sprite('surface', S[`crab${v}_claw`], px, py, a + side * (.55 + raise), s * (1 + Math.abs(raise) * .15), side * s, lit);
+        const [px, py] = at(5.2, side * 2.7), raise = side > 0 && this.waveT > 0 ? Math.sin((1.2 - this.waveT) * 9) * .5 * Math.min(1, this.waveT * 3) : 0;
+        // 两只螯往前伸，比腿粗一大截：离远了就靠这两个东西认出是螃蟹。
+        const cs = s * 1.1 * (1 + Math.abs(raise) * .15);
+        R.sprite('surface', S[`crab${v}_claw`], px, py, a + side * (.38 + raise), cs, side * cs, lit);
       }
-      R.sprite('surface', S[`crab${v}_body`], this.x, this.y, a, s, s, lit);
+      // 甲壳的侧缘先垫一层（往下、往背光偏一点点），壳才有厚度；再叠壳顶。
+      // 壳顶的明暗交给渲染器按半球法线算，和龟壳同一条路：太阳一动，亮部就跟着挪。
+      // 厚度朝屏幕下方（相机在哪边，侧缘就露在哪边），不随螃蟹转身。
+      const rimSprite = S[`crab${v}_rim`];
+      if (rimSprite) R.sprite('surface', rimSprite, this.x + .45 * s, this.y + 1.15 * s, a, s, s, [lit[0] * .86, lit[1] * .86, lit[2] * .86, A]);
+      R.sprite('surface', S[`crab${v}_body`], this.x, this.y, a, s, s, lit, undefined, .4);
     }
   }
 
@@ -706,7 +761,7 @@
       updateSpine(f, f.size * scene.sim.scale, scene.w, scene.h);
     }
     update(dt, R, scene, settings) {
-      const out = settings.angler !== false && settings.weather !== 'snow';
+      const out = settings.angler !== false && settings.weather !== 'snow' && scene.season !== 'dragon';
       this.alpha = Math.min(1, Math.max(0, this.alpha + dt * (out ? .8 : -1.2)));
       [this.x, this.y] = R.imageToScreen(...ANGLER_SEAT);
       [this.fx, this.fy] = R.imageToScreen(...this.floatDesign);
@@ -1040,6 +1095,187 @@
     }
   }
 
+  // Falling water and a leaping koi for the Dragon Gate painting. The still art carries the rocks,
+  // terraces and gate; this adds the motion: threads running down every waterfall and, now and then,
+  // a koi bursting out of the foam in front of the gate.
+  const DRAGON_FALLS = [
+    { cx: 1219, top: -20, bot: 392, w: 150 },  // the tall fall left of the gate
+    { cx: 2052, top: 210, bot: 452, w: 96 },   // the fall beside the right pier
+    { cx: 1178, top: 686, bot: 950, w: 124 },  // the middle fall by the bridge
+    { cx: 2158, top: 1112, bot: 1444, w: 140 },// the culvert at lower right
+  ];
+  const DRAGON_LEAP = { from: [1326, 792], peak: [1502, 468], to: [1384, 828] };
+  class DragonScenery {
+    constructor(rnd) {
+      Object.assign(this, {
+        rnd, flow: [], flowT: 0, state: 'idle', timer: 7 + rnd() * 9, t: 0,
+        fish: null, fishCell: -1, lastFish: null, from: null, events: 0,
+        fishX: 0, fishY: 0, fishLift: 0, fishHeading: 0, fishWiggle: 0, fishThrash: 0,
+        fishVisible: false, thrashPhase: rnd() * TAU,
+        spine: new Float32Array((BODY.segments + 1) * 2)
+      });
+    }
+    begin(state, timer) { this.state = state; this.t = 0; this.timer = timer; this.events = 0; }
+    select(scene) {
+      const fish = scene.sim.fish;
+      const from = scene.R.imageToScreen(...DRAGON_LEAP.from);
+      const pool = fish.filter(f => f !== this.lastFish
+        && Math.hypot(f.x * scene.w - from[0], f.y * scene.h - from[1]) < 520 * scene.scale);
+      if (!pool.length) return false;
+      const caught = pool[Math.floor(this.rnd() * pool.length)];
+      if (!caught) return false;
+      this.fish = caught; this.fishCell = fish.indexOf(caught);
+      this.from = { x: caught.x, y: caught.y, angle: caught.angle, depth: caught.depth,
+        v: caught.v, turn: caught.turn, thrust: caught.thrust, amp: caught.amp, phase: caught.phase,
+        goal: caught.goal, goalTime: caught.goalTime, flee: caught.flee, fleeAngle: caught.fleeAngle,
+        depthGoal: caught.depthGoal, rest: caught.rest,
+        spineX: caught.spineX, spineY: caught.spineY, spineSeg: caught.spineSeg,
+        screen: [caught.x * scene.w, caught.y * scene.h] };
+      return true;
+    }
+    settle(scene) {
+      const f = this.fish;
+      if (!f) return;
+      f.angle = this.fishHeading;
+      const nose = BODY.nose * f.size * scene.sim.scale;
+      f.x = clamp((this.fishX - Math.cos(f.angle) * nose) / scene.w, .01, .99);
+      f.y = clamp((this.fishY - Math.sin(f.angle) * nose) / scene.h, .01, .99);
+      f.v = .65 * (f.cruise || .4); f.thrust = .3; f.turn = 0;
+      f.goal = null; f.goalTime = 0; f.flee = 0; f.fleeAngle = 0; f.rest = 0;
+      f.depthGoal = .3 + this.rnd() * .3; f.depth = f.depthGoal;
+      updateSpine(f, f.size * scene.sim.scale, scene.w, scene.h);
+    }
+    update(dt, R, scene, settings) {
+      const scale = scene.scale;
+      this.t += dt;
+      // Waterfall threads: spawn at each fall's lip, run down to its foot.
+      this.flowT += dt;
+      if (this.flow.length < 90 && this.flowT > .012) {
+        this.flowT = 0;
+        const fall = DRAGON_FALLS[Math.floor(this.rnd() * DRAGON_FALLS.length)];
+        const [sx, sy] = R.imageToScreen(fall.cx, fall.top);
+        this.flow.push({
+          x: sx + (this.rnd() - .5) * fall.w * .92 * scale, y: sy + this.rnd() * 40 * scale,
+          fall, age: 0, life: .55 + this.rnd() * .45,
+          sp: (300 + this.rnd() * 240) * scale, len: 6 + this.rnd() * 20,
+          a: .4 + this.rnd() * .45
+        });
+      }
+      for (let i = this.flow.length - 1; i >= 0; i--) {
+        const p = this.flow[i]; p.age += dt; p.y += p.sp * dt;
+        const bot = R.imageToScreen(p.fall.cx, p.fall.bot)[1];
+        if (p.age > p.life || p.y > bot) this.flow.splice(i, 1);
+      }
+      switch (this.state) {
+        case 'idle':
+          this.timer -= dt;
+          if (this.timer <= 0) { if (this.select(scene)) this.begin('approach', 2.2); else this.timer = 4 + this.rnd() * 5; }
+          break;
+        case 'approach': {
+          const q = clamp(this.t / this.timer, 0, 1), e = smoothstep(0, 1, q);
+          const to = R.imageToScreen(...DRAGON_LEAP.from);
+          const from = this.from.screen;
+          this.fishX = from[0] + (to[0] - from[0]) * e;
+          this.fishY = from[1] + (to[1] - from[1]) * e;
+          this.fishHeading = Math.atan2(to[1] - from[1], to[0] - from[0]) + Math.sin(this.t * 6) * .1;
+          this.fishWiggle = Math.sin(this.t * 8) * .05;
+          this.fishThrash = .28; this.fishLift = 0; this.fishVisible = true;
+          if (this.t >= this.timer) { this.begin('leap', 1.25); scene.drop(to[0], to[1], 10 * scale, .5); }
+          break;
+        }
+        case 'leap': {
+          const q = clamp(this.t / this.timer, 0, 1), e = smoothstep(0, 1, q);
+          const a = R.imageToScreen(...DRAGON_LEAP.from);
+          const b = R.imageToScreen(...DRAGON_LEAP.to);
+          const peak = R.imageToScreen(...DRAGON_LEAP.peak);
+          // arc: horizontal eased, vertical through the peak
+          this.fishX = a[0] + (b[0] - a[0]) * e;
+          this.fishY = a[1] + (b[1] - a[1]) * e + (peak[1] - (a[1] + b[1]) / 2) * Math.sin(Math.PI * q);
+          this.fishLift = Math.sin(Math.PI * q) * 86 * scale;
+          // Leap towards the gate, not straight up.
+          this.fishHeading = Math.atan2(peak[1] - a[1], peak[0] - a[0]) + Math.sin(this.t * 9) * .1;
+          this.fishWiggle = Math.sin(this.t * 20) * .3 + Math.sin(this.t * 33) * .06;
+          this.fishThrash = .82; this.fishVisible = true;
+          if (q > .12 && !this.events) {
+            scene.drop(a[0], a[1], 12 * scale, .6); this.burst(scene, 10, 1, a[0], a[1]); this.events = 1;
+          }
+          if (q > .9 && this.events === 1) {
+            scene.drop(b[0], b[1], 13 * scale, .7); this.burst(scene, 12, 1.1, b[0], b[1]); this.events = 2;
+          }
+          if (this.t >= this.timer) {
+            this.fishX = b[0]; this.fishY = b[1]; this.fishLift = 0;
+            this.settle(scene); this.lastFish = this.fish;
+            this.fish = null; this.fishCell = -1; this.from = null;
+            this.fishVisible = false; this.begin('idle', 11 + this.rnd() * 12);
+          }
+          break;
+        }
+      }
+      this.thrashPhase += dt * (2.4 + 22 * this.fishThrash);
+    }
+    burst(scene, count, power, x, y) {
+      if (scene.splashes.length >= 200) return;
+      for (let i = 0; i < count; i++) {
+        const a = this.rnd() * TAU, v = (36 + this.rnd() * 60) * scene.scale * power;
+        scene.splashes.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+          s: scene.scale * (.7 + this.rnd() * .7), age: 0, life: .22 + this.rnd() * .2, ring: false });
+      }
+    }
+    draw(R, scale, look, scene) {
+      const S = R.sprites, streak = S.streak, sheet = S.fall_sheet, t = this.t;
+      // Repaint every fall as living water: a breathing sheet over the painted fall, a churn of foam
+      // at its foot, then bright threads racing down. The sheet hides the still artwork underneath.
+      for (const fall of DRAGON_FALLS) {
+        const [cx, top] = R.imageToScreen(fall.cx, fall.top);
+        const [, bot] = R.imageToScreen(fall.cx, fall.bot);
+        const h = bot - top, w = fall.w * scale;
+        if (sheet && h > 4) {
+          const sw = sheet.canvas.width / sheet.ppu, sh = sheet.canvas.height / sheet.ppu;
+          const sx = w / sw, sy = h / sh;
+          // Keep it faint: the painting already carries the fall's colour and shape, this only
+          // lifts the water so the moving threads read against it.
+          const breathe = .26 + Math.sin(t * .9 + fall.cx * .01) * .04;
+          R.sprite('surface', sheet, cx, top, 0, sx * .86, sy, [.96, 1, 1, breathe]);
+          R.sprite('surface', sheet, cx + 2 * scale, top + h * .06, 0, sx * .7, sy * .9, [1, 1, 1, breathe * .5]);
+        }
+        // rolling foam at the foot of the fall
+        if (S.dot && h > 4) {
+          for (let i = 0; i < 4; i++) {
+            const ph = t * 2.3 + i * 1.9 + fall.cx * .02;
+            const k = .82 + Math.sin(ph) * .2;
+            R.sprite('surface', S.dot, cx + (i - 1.5) * w * .3, bot - 5 * scale, 0,
+              w * .34 * k, w * .16 * k, [1, 1, 1, .38 + Math.sin(ph) * .12]);
+          }
+        }
+      }
+      if (streak) for (const p of this.flow) {
+        const k = 1 - p.age / p.life, al = Math.sin(Math.PI * k) * p.a;
+        R.sprite('surface', streak, p.x, p.y, Math.PI / 2, p.len / (streak.canvas.width / streak.ppu), scale * .3, [1, 1, 1, Math.min(1, al * 1.5)]);
+      }
+      if (scene && this.fish && this.fishCell >= 0 && this.fishVisible) {
+        const f = this.fish, n = BODY.segments, fs = f.size * scene.sim.scale;
+        const ox = f.x * scene.w, oy = f.y * scene.h, seg = BODY.length * fs / n, spine = this.spine;
+        const thrash = this.fishThrash, bendAmp = BODY.length * fs * (.06 + .22 * thrash);
+        const nx = -Math.sin(this.fishHeading), ny = Math.cos(this.fishHeading);
+        for (let i = 0; i <= n; i++) {
+          const u = i / n;
+          const wave = (Math.sin(this.thrashPhase - u * 5.2) * .8 + Math.sin(this.thrashPhase * 1.3 - u * 2.1) * .35)
+            * bendAmp * Math.pow(u, 1.1);
+          spine[i * 2] = ox - Math.cos(this.fishHeading) * seg * i + nx * wave;
+          spine[i * 2 + 1] = oy - Math.sin(this.fishHeading) * seg * i + ny * wave;
+        }
+        const saved = f.spine, savedAmp = f.amp, savedPhase = f.phase, savedTurn = f.turn;
+        f.spine = spine; f.amp = savedAmp + .65 * thrash; f.phase = savedPhase + this.thrashPhase * thrash;
+        f.turn = savedTurn + Math.sin(this.thrashPhase * 1.7) * thrash;
+        scene.koi(f, this.fishCell, {
+          x: this.fishX, y: this.fishY, lift: this.fishLift,
+          turn: this.fishWiggle, layer: this.fishLift > 1 ? 'air' : 'under'
+        });
+        f.spine = saved; f.amp = savedAmp; f.phase = savedPhase; f.turn = savedTurn;
+      }
+    }
+  }
+
   class PondScene {
     constructor(R, sim, rnd = Math.random) {
       this.R = R; this.sim = sim; this.rnd = rnd; this.time = 0; this.w = 1; this.h = 1; this.scale = 1;
@@ -1051,6 +1287,7 @@
       // Their own seeded stream keeps frog wandering from changing the pond's other random events.
       this.frogs = [0, 1, 0, 1].map((v, i) => new Frog(v, randomSeed(5071 + i * 977)));
       this.angler = new Angler(randomSeed(9137));
+      this.dragonScenery = new DragonScenery(randomSeed(9201));
       this.frogHomes = []; this.frogHomeDefs = []; this.frogSpots = []; this.frogCount = 0; this.activeFrogs = [];
       this.petals = []; this.flies = []; this.lures = []; this.rain = []; this.snow = []; this.splashes = []; this.motes = []; this.wakes = new Map();
       this.lotusPlants = []; this.plantRipples = []; this.waterRipples = [];
@@ -1060,7 +1297,7 @@
       this.bolts = []; this.nextBolt = 15; this.events = []; this.calm = !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
       this.wetCover = 0;
       this.look = lookFor('sunny', false); this.look.shadowDir = [.7, .72];
-      this.lookTargets = null; this.lookTarget = lookFor('sunny', false); this.depthItems = []; this.driftSample = {};
+      this.lookTargets = null; this.lookTarget = lookFor('sunny', false); this.depthItems = []; this.driftSample = {}; this.shoreSample = {};
     // Moon reflection: a fixed east-west path across the pond, walked as the night runs.
     this.moonAt = [0, 0]; this.moonHome = null; this.nightWindow = null; this.moonDisc = [0, 0, 1, 0]; this.moonFade = 0;
       this.pose = new Float32Array((BODY.segments + 1) * 4);
@@ -1091,6 +1328,12 @@
       this.snowCover=0;this.wetCover=0;
       // A new summer starts with its bud closed again and grows its next stalks from scratch.
       this.bloomStart=this.time;this.lotusBuds=[];
+      // Paintings have different shorelines: rebuild the swimmable water and settle any koi that
+      // would otherwise stand on the new banks.
+      if (this.R && this.w > 1) {
+        this.sim.setHabitat(new PondHabitat(this.w, this.h, (x, y) => this.R.imageToScreen(x, y), this.map));
+        for (const f of this.sim.fish) this.sim.confineFish(f);
+      }
     }
     butterflyWeather(settings) { return this.activeButterflies.length > 0 && settings.butterflies && !settings.night && settings.weather === 'sunny'; }
     dragonflyWeather(settings) { return this.activeDragonflies.length > 0 && settings.butterflies && !settings.night && (settings.weather === 'sunny' || settings.weather === 'cloudy'); }
@@ -1134,6 +1377,9 @@
       for (const f of this.activeFrogs) f.startle(x, y, 150 * this.scale, this);
       for (const t of this.turtles) t.startle(x, y, this.w, this.h, 170 * this.scale, this.sim.habitat);
     }
+    // Where a point sits on the water as the eye sees it: 0 at the far bank, 1 at the near edge. A
+    // portrait screen turns the painting on its side, so the near edge is then at the left.
+    surfaceDepth(x, y) { return this.R.turn ? 1 - x / this.w : y / this.h; }
     drop(x, y, r, s, rain = false) {
       // Large disturbances stay limited to two; small rain impacts need continuous waves.
       keep(this.waterRipples, p => p.until > this.time);
@@ -1481,6 +1727,18 @@
       if (nightK > 0) lerpLook(target, targets.night, clamp(nightK, 0, 1));
       // The moon only lights the water while it is up; the night itself can outlast it.
       target.moon *= this.moonFade;
+      // The Dragon Gate painting is a bright, clear stream: full-strength glints read as noise,
+      // so soften the sparkle and caustics on this scene only.
+      if (this.season === 'dragon') {
+        target.glint *= .4;
+        target.caustic *= .45;
+        // 水道窄、流得急，细浪本来就比四季的池塘密。原来这里连 wave 也一起压到七成，
+        // 静水处几乎没有斜率，水下的锦鲤就成了一片贴在水面上的剪纸。
+        target.wave *= 1.3;
+        // 浪面的明暗和折射跟着加一档：鱼身要有水皮的起伏，轮廓要被水面扭开。
+        target.shade *= 1.35;
+        target.refract *= 1.15;
+      }
       if (dt === undefined) { const dir = this.look.shadowDir; this.look = copyLook({}, target); this.look.shadowDir = dir; }
       else lerpLook(this.look, target, 1 - Math.exp(-dt * 1.1));
       // Clear skies remove the previous weather's clouds immediately; lighting still eases toward sunlight.
@@ -1491,6 +1749,35 @@
     }
     update(dt, settings) {
       this.time += dt;
+      this.frameDt = dt;
+      // Dragon Gate: the whole waterway is now one connected pond, so any koi can be drafted from
+      // anywhere to head up the channel. Keep 1-3 on this upstream run at a time and rotate who they
+      // are; when a spell ends she rejoins the ordinary free-swimming crowd. No pellets — every pellet
+      // keeps ripple/wake work alive and is what makes this scene stutter.
+      if (this.season === 'dragon' && this.sim.habitat?.nav) {
+        const fish = this.sim.fish;
+        // Refresh the wanted headcount now and then so it moves between one and three.
+        this.patrolGoal = (this.patrolGoal || 0) - dt;
+        if (this.patrolGoal <= 0) { this.patrolGoal = 18 + this.rnd() * 16; this.patrolWant = 1 + Math.floor(this.rnd() * 3); }
+        const recent = this.patrolRecent || (this.patrolRecent = []);
+        const cap = Math.max(4, fish.length - 2);
+        let budget = (this.patrolWant || 2) - fish.filter(f => f.patrol > 0).length;
+        if (budget > 0) {
+          // Any koi in open water is eligible; no basin restriction, so the whole pond takes turns.
+          let pool = fish.filter(f => !(f.patrol > 0) && !(f.patrolCooldown > 0)
+            && this.sim.habitat.contains(f.x * this.sim.width, f.y * this.sim.height, 12));
+          const fresh = pool.filter(f => !recent.includes(f.id));
+          if (fresh.length) pool = fresh; // prefer koi that have not patrolled lately
+          for (let n = 0; n < budget && pool.length; n++) {
+            const pick = Math.floor(this.rnd() * pool.length), f = pool.splice(pick, 1)[0];
+            f.patrol = 34 + this.rnd() * 20;
+            f.patrolLeg = null; f.patrolDir = 1;
+            f.cruise = Math.max(f.cruise, .62);
+            recent.push(f.id);
+            if (recent.length > cap) recent.splice(0, recent.length - cap);
+          }
+        }
+      }
       this.updatePlants(dt);
       this.updateChat(dt, settings);
       // A koi the panel asked us to point out: rings keep opening around her for a few seconds.
@@ -1523,8 +1810,11 @@
         p.pool += (p.water - p.pool) * Math.min(1, dt * 2.2);
       }
       if (settings.turtles) for (const t of this.turtles) t.update(dt, w, h, scale, this);
-      // Crabs come out in any weather but snow.
-      const crabsOut = settings.crabs !== false && weather !== 'snow';
+      // Crabs come out in any weather but snow — never on the Dragon Gate though: the channel is
+      // barely wider than a koi there, and a crab perched by the falls just reads as a speck of dirt
+      // on the rocks. Turned off mid-walk (snow, or the crabs switch), they flee to the edge of
+      // their patch and dive instead of blinking out; a season change re-homes them in setSeason.
+      const crabsOut = settings.crabs !== false && weather !== 'snow' && this.season !== 'dragon';
       for (const c of this.crabs) {
         // Reused list of homes other visible crabs occupy: no filter/map allocation per crab per frame.
         this.crabTaken.length = 0;
@@ -1765,9 +2055,16 @@
       return f.light;
     }
     koi(f, cell, override) {
-      const R = this.R, look = this.look, s = f.size * this.sim.scale, pose = fishPose(f, s, this.pose);
+      // The Dragon Gate's channels are far narrower than the open pond, so a koi drawn at the same
+      // size there fills half the stream and crowds its neighbours. Draw this scene's koi a little
+      // smaller — the swim physics is untouched, so they still reach everywhere they did before.
+      const dwarf = this.season === 'dragon' ? .76 : 1;
+      const R = this.R, look = this.look, s = f.size * this.sim.scale * dwarf, pose = fishPose(f, s, this.pose);
       const ox = f.x * this.w, oy = f.y * this.h;
       const cx = override ? override.x : ox, cy = override ? override.y : oy;
+      // The Dragon Gate pools are stepped and shallow-to-deep: strengthen depth cues there
+      // so a koi near the stone bed reads much smaller and mistier than one at the surface.
+      const p = this.season === 'dragon' ? 1 : 0;
       // fishPose spines are absolute pixels from the fish's own swim path. For a hooked koi drawn
       // at the float, shift the whole spine there and clear the depth fog so it reads above water.
       if (override) {
@@ -1781,14 +2078,70 @@
           pose[i] += dx; pose[i + 1] += dy;
         }
       }
-      const k = 1 - f.depth * .09, fogA = .05 + f.depth * .34, fog = [look.water[0], look.water[1], look.water[2], fogA];
-      // The shadow lies on the bed: a fish near the bottom casts a dark, sharp one right beside it;
-      // one cruising at the surface casts it further off, larger in blur and a little paler.
-      const off = (6 + (1 - f.depth) * 30) * this.scale, dx = look.shadowDir[0] * off, dy = look.shadowDir[1] * off, sh = [0, 0, 0, .72 - (1 - f.depth) * .18], blur = [(1 - f.depth) * 1.1, 0, 0, 0];
+      // Behind a gate pillar, the right channel or the marked rock, the koi reads as further away:
+      // smaller, hazier and drawn on the deeper layer so the foreground paints over it.
+      const occ = p && this.sim.habitat ? this.sim.habitat.occlusion(cx, cy) : 0;
+      // Near/far on the slanted water is separate from how deep she swims: a koi in the far reach
+      // is visibly smaller (and a touch hazier) than the same koi at the near edge of the pond.
+      const portrait = creatureView(this.surfaceDepth(cx, cy));
+      // The upper pool recedes towards the falls, so a koi up there must read visibly smaller than
+      // one in the near pond: keep a real far/near ramp and recompute it from her live position.
+      // The full open-pond curve (.55 + .9t) overdid it on these stacked terraces — the far fish
+      // became specks. This ramp keeps the perspective legible without exaggeration. Temporal
+      // easing below still stops the same fish from pulsing when her depth reading jitters.
+      const depthT = this.surfaceDepth(cx, cy);
+      // 上潭到近水要有真正的远近差：原来 .68~1.23 只差 1.6 倍，上潭的鱼看着和近处一样大。
+      // 现在下界压到 .54、上界基本不动，比例拉到 1.9 倍，上潭才像"远处的小水洼"。
+      const view = p ? { k: .54 + .64 * depthT, squash: .78 + .22 * depthT } : portrait;
+      // A koi runs up to ~120px long while the Dragon Gate channels only allow a ~27px swim
+      // margin, so near a bank its tail would trail out over dry stone and the whole animal read
+      // as pasted onto the rock / floating in mid air. Ease the drawn size down as the shore
+      // closes in, and lay a little more water over it: the koi then reads as deeper and further
+      // out instead of lying on top of the stones. Only this scene needs it — the open ponds are
+      // wide enough everywhere that the shore never comes this close.
+      let shoreK = 1, shoreFog = 0;
+      if (p && this.sim.habitat) {
+        // 鱼中心离岸多远，对比尾巴要伸出去多长。龙门的水道只留 27px 的游动余量，
+        // 一条 50px 的锦鲤尾巴必然探到石头上——按这个比例把整条鱼缩小，尾巴才收得回水里。
+        // 以前下限卡在 .92（最多缩 8%），尾巴照样搭在石头上，露出去那截会被干岸遮罩直接切掉。
+        // 这一帧 26、下一帧 28 是常事（鱼在岸边蹭），直接拿来算会让整条鱼一缩一胀，
+        // 看着就是在抽——所以先给余量过一道低通，尺寸只跟着"整体靠不靠岸"走。
+        const clr = this.sim.habitat.sample(cx, cy, this.shoreSample).distance;
+        if (!Number.isFinite(f.shoreClr)) f.shoreClr = clr;
+        else f.shoreClr += (clr - f.shoreClr) * Math.min(1, (this.frameDt || 1 / 60) * 2.2);
+        const reach = Math.abs(BODY.tail) * s;
+        if (f.shoreClr < reach) {
+          // 下限收到 .88：之前放到 .6，主水域的鱼一挨着岸边就小掉四成，看着像忽然缩水。
+          shoreK = clamp(f.shoreClr / reach, .88, 1);
+          shoreFog = (1 - shoreK) * .25;
+        }
+      }
+      // Depth behind a rock is told mostly by haze, not by shrinking the koi by a third; a big
+      // size step here read as the same fish swelling and shrinking as it crossed a pillar.
+      const rawK = (1 - f.depth * (.09 + .02 * p)) * (1 - occ * (p ? .14 : .38)) * view.k * shoreK;
+      // Ease the drawn scale over time as well. Occlusion, bank clearance and swim depth all move
+      // a little each frame; without this the animal visibly pulses even when she holds her place.
+      if (!Number.isFinite(f.drawK)) f.drawK = rawK;
+      else f.drawK += (rawK - f.drawK) * Math.min(1, (this.frameDt || 1 / 60) * 4);
+      const k = f.drawK;
+      // Even a shallow run tints what lies under it, but the open pond's heavy fog pushed these koi
+      // toward ghostly. Keep enough to bind them to the water and let caustics do the rest.
+      // 龙门的水浅，鱼几乎贴着水面游，可那层水色不能省：白鲤一白到底，
+      // 就成了一片画在水上的剪纸。整体比四季池塘多盖一层薄雾。
+      const fogA = .05 + f.depth * (.34 - .12 * p) + occ * .3 + Math.max(0, 1 - view.k) * .1 + shoreFog + p * .07;
+      const fog = [look.water[0], look.water[1], look.water[2], fogA];
+      // The shadow lies on the bed: a fish near the bottom casts a dark, sharp one right beside
+      // it; one cruising at the surface casts it further off, larger in blur and a little paler.
+      // On the Dragon Gate's shallow run the water is only ankle-deep, so the shadow must hug the
+      // fish: pushing it far out (as the deep open pond can afford) is what made a koi read as
+      // hovering above the stones rather than swimming over them.
+      const off = (6 + (1 - f.depth) * (30 - 18 * p)) * this.scale * view.k, dx = look.shadowDir[0] * off, dy = look.shadowDir[1] * off,
+        sh = [0, 0, 0, (.72 - (1 - f.depth) * .18) * (1 - f.depth * .15 * p)], blur = [(1 - f.depth) * (1.1 + 1.4 * p), 0, 0, 0];
       // Pectoral fins spread when gliding or braking, fold back at speed, the inner one flares in a turn.
       const L = BODY.length * s, bl = f.v / L, pal = fishPalette(f), finDef = R.sprites[pal.kind === 'utsuri' ? 'finMoto' : 'fin'];
       const tint = pal.kind === 'utsuri' ? [1, 1, 1, .92] : this.finTint[f.palette];
-      const lift = override?.lift || 0, by = cy - lift;
+      const leap = (f.leap || 0) * Math.max(0, Math.sin(f.phase * 1.1)) * 12 * this.scale;
+      const lift = override?.lift || leap, by = cy - lift;
       const finLayer = override?.layer || 'under';
       const finFog = override ? [look.water[0], look.water[1], look.water[2], .04] : fog;
       // Eased, not switched: the fanning fades out as the fish picks up thrust, so it never pops on and off.
@@ -1808,10 +2161,31 @@
       if (lift > 0) sh[3] *= Math.max(.15, 1 - lift / (70 * this.scale));
       R.fish('shadow', cell, pose, s, cx, cy, k, sh, blur, dx, dy);
       const outFog = override ? [look.water[0], look.water[1], look.water[2], .04] : fog;
-      R.fish(override?.layer || 'under', cell, pose, s, cx, by, k, undefined, outFog, 0, 0, this.bodyLight(f));
+      // Water absorbs the warm end of the spectrum, so a koi seen through even a shallow run reads a
+      // little cooler and less saturated than the same koi out of the water. On the Dragon Gate the
+      // painted water is strongly teal, and a full-strength vermilion skipped off its surface like a
+      // sticker; easing the warm channel ties the fish into the water it swims in.
+      const bodyTint = p && !override ? [.91, .96, 1, 1] : undefined;
+      R.fish(finLayer, cell, pose, s, cx, by, k, bodyTint, outFog, 0, 0, this.bodyLight(f));
     }
     draw(settings) {
       const R = this.R, look = this.look, { w, h, scale } = this, sim = this.sim;
+      // Debug: mark the habitat occluder vertices in red so their exact placement can be eyeballed
+      // against the painting. Enable with ?debugocc=1 (and switch to the Dragon scene).
+      if (root.__debugOcc && this.sim.habitat && this.sim.habitat.occluders) {
+        for (const poly of this.sim.habitat.occluders) {
+          for (const [px, py] of poly) {
+            R.sprite('air', R.sprites.dot, px, py, 0, 6 * scale, 6 * scale, [1, 0, 0, .95]);
+          }
+          // Draw the edges as a dotted line so the outline shape is readable.
+          for (let i = 0; i < poly.length; i++) {
+            const [ax, ay] = poly[i], [bx, by] = poly[(i + 1) % poly.length];
+            for (let s = 0; s <= 8; s++) {
+              R.sprite('air', R.sprites.dot, ax + (bx - ax) * s / 8, ay + (by - ay) * s / 8, 0, 3 * scale, 3 * scale, [1, 0, 0, .9]);
+            }
+          }
+        }
+      }
       // Underwater, deepest first.
       const items = this.depthItems; let count = 0;
       for (let i = 0; i < sim.fish.length; i++) {
@@ -1826,7 +2200,18 @@
         item.d = t.depth + .02; item.t = t; item.f = null; item.i = 0; count++;
       }
       items.length = count; items.sort((a, b) => b.d - a.d);
-      for (const it of items) { if (it.t) it.t.draw(R, w, h, scale, look); else if (it.f.spriteReady && it.f.spine) this.koi(it.f, it.i); }
+      for (const it of items) {
+        if (it.t) {
+          // A turtle gets the same treatment as a koi on the Dragon Gate: the flattened terrace
+          // ramp, and (via `flat`) a shadow that lies right under her instead of trailing away.
+          const tv = this.surfaceDepth(it.t.x * w, it.t.y * h);
+          // 和锦鲤用同一条远近曲线：乌龟原来是 .84~1.10，几乎不随位置缩，上潭那只就顶得和近处一样大。
+          it.t.draw(R, w, h, scale, look, this.season === 'dragon'
+            ? { k: .54 + .56 * tv, squash: .82 + .18 * tv, flat: 1 }
+            : creatureView(tv));
+        }
+        else if (it.f.spriteReady && it.f.spine) this.koi(it.f, it.i);
+      }
       // Leaves bob, pennywort and buds sway on their stalks, flowers nod; wind and rain stir them a little more.
       const t = this.time, gust = .8 + look.wave * .45;
       for (const fl of this.floaters) {
@@ -1878,9 +2263,16 @@
       }
       const lit = [look.bright * look.tint[0], look.bright * look.tint[1], look.bright * look.tint[2]];
       for (const p of sim.food) {
-        const fade = Math.min(1, p.life / 2), pop = 1 + Math.max(0, .25 - p.age) * 1.6, s = scale * .72 * pop * (1 + Math.sin(this.time * 2 + p.drift) * .04);
-        R.sprite('shadow', R.sprites.dot, p.x + look.shadowDir[0] * 9 * scale, p.y + look.shadowDir[1] * 9 * scale, 0, s * .45, s * .45, [0, 0, 0, .5 * fade]);
-        R.sprite('surface', R.sprites.pellet, p.x, p.y, p.drift, s, s, [...lit, fade]);
+        const fade = Math.min(1, p.life / 2), pop = 1 + Math.max(0, .25 - p.age) * 1.6, s = scale * .84 * pop * (1 + Math.sin(this.time * 2 + p.drift) * .04);
+        // A pellet lies on water we look down at from an angle, not from straight above: over the near water
+        // it reads bigger and nearly round, up against the far bank it shrinks and flattens into an oval.
+        // The oval has to stay level with the water, so the pellet is no longer spun on its own axis: a
+        // turned ellipse would lean out of the plane and read as a bead standing on edge.
+        const v = surfaceView(this.surfaceDepth(p.x, p.y)), sx = s * v.k, sy = s * v.k * v.squash, off = (9 + 14 * (v.k - .74)) * scale;
+        R.sprite('shadow', R.sprites.dot, p.x + look.shadowDir[0] * off, p.y + look.shadowDir[1] * off, 0, sx * .45, sy * .45, [0, 0, 0, .5 * fade]);
+        // 落在水膜上，和锦鲤、乌龟同属 under 层：前景的柱子、石拱才能把它挡住。
+        // 放在 surface 层的话它会被画在干岸之后，钻进石缝里还露在外面。
+        R.sprite('under', R.sprites.pellet, p.x, p.y, 0, sx, sy, [...lit, fade]);
       }
       // River lanterns set adrift on the moon's reflection: soft paper petals over a warm pool of light,
       // with only a whisper of glow above so the painted petals are never washed out white.
@@ -1925,12 +2317,15 @@
       // Splash crowns: a quick ring where each drop lands, and a few droplets flung out from it.
       for (const p of this.splashes) {
         const t = p.age / p.life;
+        // A ring spreading on water lies flat on that slanted plane, so it is drawn with the same
+        // foreshortening as the ripples: wider and rounder near the bottom, flatter up the pond.
+        const v = surfaceView(this.surfaceDepth(p.x, p.y));
         if (p.rain) {
-          const r = p.s * (.2 + .8 * Math.sqrt(t)), a = Math.pow(1 - t, 1.3) * .6;
-          R.sprite('surface', R.sprites.ring, p.x, p.y + .8 * scale, 0, r, r * .86, [.08, .16, .18, a * .3]);
-          R.sprite('surface', R.sprites.ring, p.x, p.y, 0, r, r * .86, [.76, .88, .93, a]);
+          const r = p.s * (.2 + .8 * Math.sqrt(t)) * v.k, a = Math.pow(1 - t, 1.3) * .6;
+          R.sprite('surface', R.sprites.ring, p.x, p.y + .8 * scale, 0, r, r * v.squash, [.08, .16, .18, a * .3]);
+          R.sprite('surface', R.sprites.ring, p.x, p.y, 0, r, r * v.squash, [.76, .88, .93, a]);
         }
-        else if (p.ring) { const r = p.s * (.25 + .75 * Math.sqrt(t)), a = Math.pow(1 - t, 1.6) * (p.leaf ? .75 : .45); R.sprite('surface', R.sprites.ring, p.x, p.y, 0, r, r * .9, [lit[0] * a, lit[1] * a, lit[2] * a, a]); }
+        else if (p.ring) { const r = p.s * (.25 + .75 * Math.sqrt(t)) * v.k, a = Math.pow(1 - t, 1.6) * (p.leaf ? .75 : .45); R.sprite('surface', R.sprites.ring, p.x, p.y, 0, r, r * v.squash, [lit[0] * a, lit[1] * a, lit[2] * a, a]); }
         else { const a = (1 - t) * .8, r = p.s * .16 * (1 - t * .4); R.sprite('air', R.sprites.dot, p.x, p.y, 0, r, r, [a, a, a, a]); }
       }
       // Water sluiced off a leaf, and snow knocked off a rock: motes that fall and fade.

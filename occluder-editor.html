@@ -1,0 +1,944 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<title>龙门标注器 · 水道 / 石头 / 遮挡 / 导航</title>
+<style>
+  :root { color-scheme: dark; --bg:#14171c; --line:#2a2f38; --ink:#e8eaf0; --dim:#9aa3b0; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; }
+  body { margin:0; display:flex; flex-direction:column; overflow:hidden;
+         font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--ink); }
+  header, #bar { display:flex; gap:10px; align-items:center; padding:8px 14px; flex-wrap:wrap; border-bottom:1px solid var(--line); }
+  header h1 { font-size:14px; margin:0 6px 0 0; font-weight:600; white-space:nowrap; }
+  .spacer { flex:1; }
+  button { background:#2a3340; color:var(--ink); border:1px solid #3a4450; border-radius:6px; padding:5px 11px;
+           cursor:pointer; font-size:12.5px; line-height:1.5; }
+  button:hover:not(:disabled) { background:#344050; }
+  button:disabled { opacity:.35; cursor:default; }
+  button.primary { background:#1f6feb; border-color:#1f6feb; }
+  button.danger { background:#5c2530; border-color:#7a3240; }
+  button.tab { border-radius:6px; padding:5px 12px; background:#20262f; border-color:#2f3844; color:var(--dim); }
+  button.tab.on { background:#1d2a3a; border-color:#3c7dd9; color:#cfe3ff; font-weight:600; }
+  button.tab .n { opacity:.7; font-variant-numeric:tabular-nums; margin-left:4px; }
+  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; color:var(--dim); }
+  .hint { font-size:12px; color:var(--dim); }
+  #stage { position:relative; flex:1 1 auto; min-height:180px; overflow:hidden; background:#0b0e12; }
+  #cv { display:block; touch-action:none; }
+  #panel { flex:0 1 208px; min-height:96px; display:flex; gap:14px; padding:10px 14px; border-top:1px solid var(--line); overflow:auto; }
+  #side { width:260px; flex:none; font-size:12px; color:var(--dim); line-height:1.75; overflow:auto; }
+  #side b { color:#cfd6e2; }
+  #side .vis { display:flex; flex-direction:column; gap:2px; margin:4px 0 6px; }
+  #side .vis label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+  #side .vis .sw { width:10px; height:10px; border-radius:2px; flex:none; }
+  #side .vis .n { margin-left:auto; font-variant-numeric:tabular-nums; color:#7f8896; }
+  #out { flex:1; min-width:320px; display:flex; flex-direction:column; min-height:0; }
+  #out .row { display:flex; gap:8px; align-items:center; margin-bottom:6px; font-size:12px; color:var(--dim); }
+  select { background:#1b2027; color:var(--ink); border:1px solid var(--line); border-radius:5px; padding:3px 6px; font-size:12px; }
+  textarea { flex:1; width:100%; min-height:0; resize:none; background:#0f1319; color:#a5d6ff; border:1px solid var(--line);
+             border-radius:6px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11.5px; line-height:1.55; padding:8px; }
+  input[type=range] { width:90px; vertical-align:middle; }
+  #zoombox { display:flex; align-items:center; gap:6px; }
+  .warn { color:#ffb454; }
+</style>
+</head>
+<body>
+<header>
+  <h1>龙门标注器</h1>
+  <div id="tabs" style="display:flex;gap:6px;"></div>
+  <span class="spacer"></span>
+  <div id="zoombox">
+    <button id="btn-fit">适应窗口</button>
+    <button id="btn-100">1:1</button>
+    <span class="mono" id="zoom">100%</span>
+  </div>
+  <label class="hint" style="display:flex;align-items:center;gap:6px;">底图
+    <input id="bedop" type="range" min="0" max="100" step="5" value="80">
+    <span class="mono" id="bedopv" style="width:34px;">80%</span>
+  </label>
+</header>
+
+<div id="bar">
+  <button id="btn-new" class="primary">新建多边形</button>
+  <button id="btn-close">闭合 (Enter)</button>
+  <button id="btn-del">删除选中 (Del)</button>
+  <button id="btn-undo">撤销</button>
+  <button id="btn-redo">重做</button>
+  <button id="btn-clear" class="danger">清空本层</button>
+  <button id="btn-reset" class="danger">恢复源码数据</button>
+  <span class="spacer"></span>
+  <span class="hint" id="hint"></span>
+</div>
+
+<div id="stage"><canvas id="cv"></canvas></div>
+
+<div id="panel">
+  <div id="side">
+    <div><b>显示 / 隐藏</b>（点击方块切换）</div>
+    <div class="vis" id="vis"></div>
+    <div id="stat" class="mono" style="line-height:1.7;"></div>
+  </div>
+  <div id="out">
+    <div class="row">
+      导出
+      <select id="what">
+        <option value="all">全部（可直接替换 core.js 里的 map）</option>
+        <option value="waters">waters</option>
+        <option value="rocks">rocks</option>
+        <option value="occluders">occluders</option>
+        <option value="nav">nav</option>
+        <option value="json">原始 JSON</option>
+      </select>
+      <button id="btn-copy" class="primary">复制</button>
+      <span id="copy-ok" style="color:#7ee787;"></span>
+      <span class="spacer"></span>
+      <span id="note" class="hint"></span>
+    </div>
+    <textarea id="result" readonly spellcheck="false"></textarea>
+  </div>
+</div>
+
+<script src="core.js"></script>
+<script>
+(() => {
+'use strict';
+
+/* ──────────────────────────────────────────────────────────────────────────
+ *  坐标系
+ *  画布 = 设计空间 2560×1440（与 core.js DESIGN_SPACE 一致，也是源码里
+ *  waters / rocks / occluders 的字面坐标）。nav 在源码里存的是 MAP_GUIDE
+ *  (2048×1152) 的 UV，换算恰好是 design/2560、design/1440，所以导出时
+ *  只需除以画布尺寸即可，不需要那个 0.8。
+ * ────────────────────────────────────────────────────────────────────────── */
+const DW = 2560, DH = 1440;
+
+/* 直接从运行时读 core.js 的 POND_MAPS.dragon（UV → 设计空间），保证标注器与游戏用的是同一份地图。
+   core.js 用 <script> 引入后会把 API 挂到 window.PondCore 上。 */
+function fromCore() {
+  const c = (typeof window !== 'undefined') && window.PondCore;
+  if (!c || !c.POND_MAPS || !c.POND_MAPS.dragon) return null;
+  const m = c.POND_MAPS.dragon;
+  const conv = poly => poly.map(([u, v]) => [Math.round(u * DW), Math.round(v * DH)]);
+  return {
+    waters: (m.waters || []).map(conv),
+    rocks: (m.rocks || []).map(conv),
+    occluders: (m.occluders || []).map(conv),
+    nav: m.nav
+      ? { points: m.nav.points.map(([u, v]) => [Math.round(u * DW), Math.round(v * DH)]),
+          edges: m.nav.edges.map(([a, b]) => [a, b]) }
+      : { points: [], edges: [] }
+  };
+}
+
+/* core.js 没能加载时的内置备份（基本不会用到） */
+const FALLBACK = {
+  waters: [
+    [[2290,1000],[2240,960],[2230,870],[2150,860],[2100,790],[1980,770],[2000,630],[2110,600],[2110,570],[1950,430],[1810,370],[1190,370],[1040,420],[1250,510],[1250,570],[1170,600],[1080,730],[930,740],[890,700],[820,700],[810,660],[560,570],[500,510],[450,530],[420,630],[480,700],[480,760],[410,780],[370,870],[170,930],[0,940],[0,1430],[1990,1430],[2010,1380],[2050,1380],[2060,1170]]
+  ],
+  rocks: [
+    [[1703,469],[1593,498],[1516,594],[1363,619],[1321,646],[1231,814],[1272,836],[1284,888],[1365,898],[1316,934],[1311,965],[1341,988],[1348,1034],[1412,1050],[1429,1095],[1645,1137],[1696,1189],[1816,1218],[1921,1119],[2021,1086],[2041,1010],[2003,948],[1915,941],[1820,887],[1719,871],[1689,847],[1684,815],[1844,731],[1876,664],[1925,620],[1915,590],[1867,576],[1833,469]]
+  ],
+  occluders: [
+    [[1422,343],[1477,335],[1474,415],[1418,418],[1421,343]],
+    [[1627,354],[1685,368],[1682,454],[1618,494],[1624,355]],
+    [[1959,952],[2032,927],[2100,918],[2190,937],[2045,1194],[2040,1132],[2035,1103],[2019,1073],[1998,1051],[1963,1034],[1936,1027],[2016,1073],[1938,1106],[1913,1119],[1898,1129],[1885,1137],[1873,1146],[1863,1158],[1885,996],[1960,953]]
+  ],
+  nav: {
+    points: [
+      [624,1288],[736,1208],[1136,808],[1208,680],[1320,568],[1352,488],[1256,432],
+      [1600,400],[1800,420],[1900,480],[1950,550],[2000,600],[1950,650],[1950,700],
+      [1950,800],[2000,900],[2100,950],[2100,1000],[2050,1100],[2000,1250],
+      [1800,1320],[1500,1350],[1200,1350],[900,1330]
+    ],
+    edges: [
+      [0,1],[1,2],[2,3],[3,4],[4,5],[5,6],
+      [6,7],[7,8],[8,9],[9,10],[10,11],[11,12],[12,13],[13,14],
+      [14,15],[15,16],[16,17],[17,18],[18,19],[19,20],[20,21],[21,22],[22,23],[23,0]
+    ]
+  }
+};
+
+/* 图层配色：水道=蓝，遮挡=红，石头=紫，导航=黄 */
+const LAYERS = {
+  waters:    { name:'水道', stroke:'#38bdf8', fill:'rgba(56,189,248,.13)',  poly:true  },
+  rocks:     { name:'石头', stroke:'#a78bfa', fill:'rgba(167,139,250,.16)', poly:true  },
+  occluders: { name:'遮挡', stroke:'#ff5757', fill:'rgba(255,87,87,.20)',   poly:true  },
+  nav:       { name:'导航', stroke:'#facc15', fill:'rgba(250,204,21,.0)',   poly:false }
+};
+const ORDER = ['waters','rocks','occluders','nav'];
+const STORE_KEY = 'dragon-annotation-v1';
+
+const clone = o => JSON.parse(JSON.stringify(o));
+const clamp = (v,a,b) => v<a?a:v>b?b:v;
+
+/* ───────────────────────────── 状态 ───────────────────────────── */
+const S = {
+  waters: [], rocks: [], occluders: [],
+  nav: { points: [], edges: [] },
+  active: 'waters',
+  show: { waters:true, rocks:true, occluders:true, nav:true },
+  draft: null,      // { layer, pts:[] }
+  sel: null,        // {kind:'vert'|'draft'|'nav'|'poly', ...}
+  bedOpacity: .8
+};
+
+let coreOk = true;
+function loadInitial(useStore) {
+  if (useStore) {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) {
+        const o = JSON.parse(raw);
+        if (o && o.waters && o.rocks && o.occluders && o.nav) {
+          S.waters = o.waters; S.rocks = o.rocks; S.occluders = o.occluders;
+          S.nav = { points: o.nav.points || [], edges: o.nav.edges || [] };
+          return true;
+        }
+      }
+    } catch (err) { /* 损坏就退回源码数据 */ }
+  }
+  const src = fromCore();
+  coreOk = !!src;
+  const use = src || FALLBACK;
+  S.waters = clone(use.waters); S.rocks = clone(use.rocks);
+  S.occluders = clone(use.occluders); S.nav = clone(use.nav);
+  return false;
+}
+
+/* ───────────────────────────── 历史栈 ───────────────────────────── */
+const hist = { undo: [], redo: [] };
+const snap = () => JSON.stringify({
+  waters:S.waters, rocks:S.rocks, occluders:S.occluders, nav:S.nav, draft:S.draft
+});
+function pushHist() {
+  hist.undo.push(snap());
+  if (hist.undo.length > 150) hist.undo.shift();
+  hist.redo.length = 0;
+  save();
+}
+function restore(str) {
+  const o = JSON.parse(str);
+  S.waters = o.waters; S.rocks = o.rocks; S.occluders = o.occluders;
+  S.nav = o.nav; S.draft = o.draft || null;
+  if (S.sel && !selValid(S.sel)) S.sel = null;
+  dirty = true; syncUI();
+}
+function undo() { if (!hist.undo.length) return; hist.redo.push(snap()); restore(hist.undo.pop()); save(); }
+function redo() { if (!hist.redo.length) return; hist.undo.push(snap()); restore(hist.redo.pop()); save(); }
+
+function selValid(s) {
+  if (!s) return false;
+  if (s.kind === 'nav')    return !!S.nav.points[s.index];
+  if (s.kind === 'draft')  return !!(S.draft && S.draft.pts[s.index]);
+  if (s.kind === 'vert')   { const p = S[s.layer] && S[s.layer][s.poly]; return !!(p && p[s.index]); }
+  if (s.kind === 'poly')   return !!(S[s.layer] && S[s.layer][s.poly]);
+  return false;
+}
+
+/* 自动存本地，避免刷新丢标注 */
+let saveT = 0;
+function save() {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        waters:S.waters, rocks:S.rocks, occluders:S.occluders, nav:S.nav
+      }));
+    } catch (err) { /* 配额满了就算了 */ }
+  }, 400);
+}
+
+/* ───────────────────────────── 视图 ───────────────────────────── */
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const stage = document.getElementById('stage');
+const view = { k: 1, ox: 0, oy: 0, userSet: false };
+let CSSW = 1, CSSH = 1, dirty = true;
+
+function fitView() {
+  const w = CSSW, h = CSSH;
+  if (w < 40 || h < 40) return;   // 布局还没算出来，别把视图锁成 0.04%
+  const k = Math.min(w / DW, h / DH) * 0.97;
+  view.k = k; view.ox = (w - DW * k) / 2; view.oy = (h - DH * k) / 2;
+  dirty = true; syncZoom();
+}
+function resize() {
+  const w = Math.max(1, Math.round(stage.clientWidth));
+  const h = Math.max(1, Math.round(stage.clientHeight));
+  const dpr = window.devicePixelRatio || 1;
+  const cx = (CSSW / 2 - view.ox) / view.k, cy = (CSSH / 2 - view.oy) / view.k;
+  CSSW = w; CSSH = h;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  if (view.userSet) {
+    // 用户手动缩放过：保住画面中心，别把她的视角冲掉
+    view.ox = w / 2 - cx * view.k; view.oy = h / 2 - cy * view.k;
+  } else {
+    fitView();
+  }
+  dirty = true;
+}
+
+const toDesign = (clientX, clientY) => {
+  const r = cv.getBoundingClientRect();
+  return [ (clientX - r.left - view.ox) / view.k, (clientY - r.top - view.oy) / view.k ];
+};
+
+/* ───────────────────────────── 拾取 ───────────────────────────── */
+const dist2 = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+
+function distToSeg(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+  let t = l2 > 1e-9 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+/* 只有「正在编辑」的那一层可拾取，其他层只作为底衬，避免互相抢命中 */
+function pickPoint(x, y) {
+  const R = 10 / view.k;
+  let best = null, bd = R;
+  const scan = (arr, tag) => {
+    for (let i = 0; i < arr.length; i++) {
+      const d = dist2(arr[i][0], arr[i][1], x, y);
+      if (d < bd) { bd = d; best = tag(i); }
+    }
+  };
+  if (S.active === 'nav') {
+    scan(S.nav.points, i => ({ kind:'nav', index:i }));
+    return best;
+  }
+  const polys = S[S.active] || [];
+  for (let pi = 0; pi < polys.length; pi++) {
+    scan(polys[pi], i => ({ kind:'vert', layer:S.active, poly:pi, index:i }));
+  }
+  if (S.draft && S.draft.layer === S.active) {
+    scan(S.draft.pts, i => ({ kind:'draft', index:i }));
+  }
+  return best;
+}
+
+function pickPoly(x, y) {
+  if (S.active === 'nav') return null;
+  const polys = S[S.active] || [];
+  for (let pi = polys.length - 1; pi >= 0; pi--) {
+    if (inside(polys[pi], x, y)) return { kind:'poly', layer:S.active, poly:pi };
+  }
+  return null;
+}
+
+function inside(pts, x, y) {
+  let hit = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+}
+
+function pickEdge(x, y) {
+  if (S.active === 'nav') return null;
+  const R = 7 / view.k;
+  const polys = S[S.active] || [];
+  let best = null, bd = R;
+  for (let pi = 0; pi < polys.length; pi++) {
+    const n = polys[pi].length;
+    for (let i = 0; i < n; i++) {
+      const a = polys[pi][i], b = polys[pi][(i + 1) % n];
+      const d = distToSeg(x, y, a[0], a[1], b[0], b[1]);
+      if (d < bd) { bd = d; best = { poly:pi, index:i }; }
+    }
+  }
+  return best;
+}
+
+function pickNavEdge(x, y) {
+  const R = 7 / view.k;
+  let best = -1, bd = R;
+  S.nav.edges.forEach(([a, b], i) => {
+    const p = S.nav.points[a], q = S.nav.points[b];
+    if (!p || !q) return;
+    const d = distToSeg(x, y, p[0], p[1], q[0], q[1]);
+    if (d < bd) { bd = d; best = i; }
+  });
+  return best;
+}
+
+/* ───────────────────────────── 取 / 存点 ───────────────────────────── */
+function getPoint(s) {
+  if (!s) return null;
+  if (s.kind === 'nav')   return S.nav.points[s.index];
+  if (s.kind === 'draft') return S.draft ? S.draft.pts[s.index] : null;
+  if (s.kind === 'vert')  { const p = S[s.layer] && S[s.layer][s.poly]; return p ? p[s.index] : null; }
+  return null;
+}
+
+/* ───────────────────────────── 编辑操作 ───────────────────────────── */
+function select(s) {
+  S.sel = s; dirty = true; syncUI();
+}
+
+function newDraft() {
+  if (!LAYERS[S.active].poly) return;
+  pushHist();
+  S.draft = { layer: S.active, pts: [] };
+  S.sel = null; dirty = true; syncUI();
+}
+
+function closeDraft() {
+  if (!S.draft) return;
+  const d = S.draft, pts = [];
+  for (const p of d.pts) {
+    const last = pts[pts.length - 1];
+    if (!last || dist2(p[0], p[1], last[0], last[1]) > 3) pts.push([p[0], p[1]]);
+  }
+  if (pts.length > 2 && dist2(pts[0][0], pts[0][1], pts[pts.length-1][0], pts[pts.length-1][1]) <= 3) pts.pop();
+  const layer = d.layer;
+  S.draft = null;
+  if (pts.length >= 3) {
+    S[layer].push(pts);
+    S.sel = { kind:'poly', layer, poly:S[layer].length - 1 };
+  }
+  dirty = true; syncUI(); save();
+}
+
+function switchLayer(l) {
+  if (l === S.active) return;
+  if (S.draft) closeDraft();
+  S.active = l; S.sel = null; dirty = true; syncUI();
+}
+
+function toggleEdge(a, b) {
+  if (a === b) return;
+  const i = S.nav.edges.findIndex(([p, q]) => (p === a && q === b) || (p === b && q === a));
+  pushHist();
+  if (i >= 0) S.nav.edges.splice(i, 1);
+  else S.nav.edges.push([Math.min(a, b), Math.max(a, b)]);
+  dirty = true; syncUI();
+}
+
+function removeNavPoint(i) {
+  pushHist();
+  S.nav.points.splice(i, 1);
+  S.nav.edges = S.nav.edges
+    .filter(([a, b]) => a !== i && b !== i)
+    .map(([a, b]) => [a > i ? a - 1 : a, b > i ? b - 1 : b]);
+  S.sel = null; dirty = true; syncUI();
+}
+
+function deleteSel() {
+  const s = S.sel;
+  if (!selValid(s)) return;
+  if (s.kind === 'nav')   return removeNavPoint(s.index);
+  if (s.kind === 'draft') { pushHist(); S.draft.pts.splice(s.index, 1); S.sel = null; dirty = true; syncUI(); return; }
+  if (s.kind === 'vert')  {
+    pushHist();
+    S[s.layer][s.poly].splice(s.index, 1);
+    S.sel = null; dirty = true; syncUI(); return;
+  }
+  if (s.kind === 'poly')  {
+    pushHist();
+    S[s.layer].splice(s.poly, 1);
+    S.sel = null; dirty = true; syncUI(); return;
+  }
+}
+
+function nudge(dx, dy) {
+  const s = S.sel, p = getPoint(s);
+  if (!p) return;
+  const now = performance.now();
+  if (!nudge.t || now - nudge.t > 500) pushHist();
+  nudge.t = now;
+  p[0] = clamp(p[0] + dx, 0, DW); p[1] = clamp(p[1] + dy, 0, DH);
+  dirty = true; syncUI(); save();
+}
+
+/* ───────────────────────────── 绘制 ───────────────────────────── */
+const img = new Image();
+img.src = 'assets/pond-dragon-runtime.png';
+img.onload = () => { dirty = true; };
+img.onerror = () => { imgBroken = true; dirty = true; };
+let imgBroken = false;
+
+function fitBed(W, H, w, h) {
+  const ia = W / H, sa = w / h;
+  return sa > ia ? [0, (1 - ia / sa) / 2, 1, ia / sa] : [(1 - sa / ia) / 2, 0, sa / ia, 1];
+}
+
+function drawPoly(p, cfg, active, isDraft, k, pi) {
+  if (!p.length) return;
+  const closed = !isDraft && p.length > 2;
+  ctx.beginPath();
+  ctx.moveTo(p[0][0], p[0][1]);
+  for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]);
+  if (closed) ctx.closePath();
+  if (closed) {
+    ctx.globalAlpha = active ? 1 : .55;
+    ctx.fillStyle = cfg.fill; ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  ctx.globalAlpha = active ? 1 : .38;
+  ctx.strokeStyle = cfg.stroke;
+  ctx.lineWidth = (active ? 2 : 1.4) / k;
+  if (isDraft) ctx.setLineDash([7 / k, 5 / k]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (active) {
+    const r = 4.4 / k;
+    p.forEach(([x, y], i) => {
+      const on = S.sel && S.sel.index === i &&
+                 (isDraft ? S.sel.kind === 'draft'
+                          : (S.sel.kind === 'vert' && S.sel.poly === pi));
+      ctx.beginPath(); ctx.arc(x, y, on ? r * 1.6 : r, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.strokeStyle = on ? '#00e0ff' : cfg.stroke;
+      ctx.lineWidth = (on ? 2.4 : 1.5) / k;
+      ctx.stroke();
+    });
+  } else {
+    const r = 2.6 / k;
+    ctx.fillStyle = 'rgba(255,255,255,.5)';
+    for (const [x, y] of p) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawNav(active, k) {
+  const cfg = LAYERS.nav;
+  ctx.globalAlpha = active ? 1 : .4;
+  ctx.strokeStyle = cfg.stroke;
+  ctx.lineWidth = (active ? 2 : 1.4) / k;
+  for (const [a, b] of S.nav.edges) {
+    const p = S.nav.points[a], q = S.nav.points[b];
+    if (!p || !q) continue;
+    ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  const base = (active ? 5 : 3.4) / k;
+  S.nav.points.forEach((p, i) => {
+    const on = S.sel && S.sel.kind === 'nav' && S.sel.index === i;
+    ctx.beginPath(); ctx.arc(p[0], p[1], on ? base * 1.5 : base, 0, Math.PI * 2);
+    ctx.fillStyle = on ? '#fff' : (active ? cfg.stroke : 'rgba(250,204,21,.55)');
+    ctx.fill();
+    ctx.strokeStyle = on ? '#00e0ff' : 'rgba(0,0,0,.65)';
+    ctx.lineWidth = (on ? 2.4 : 1.2) / k;
+    ctx.stroke();
+    if (active && k > .42) {
+      ctx.fillStyle = 'rgba(255,255,255,.75)';
+      ctx.font = `${10.5 / k}px ui-monospace,Menlo,monospace`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.fillText(String(i), p[0], p[1] - 7 / k);
+    }
+  });
+  ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+}
+
+function draw() {
+  const k = view.k, dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0b0e12';
+  ctx.fillRect(0, 0, CSSW, CSSH);
+
+  ctx.save();
+  ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * view.ox, dpr * view.oy);
+
+  if (img.complete && img.naturalWidth) {
+    const r = fitBed(img.naturalWidth, img.naturalHeight, DW, DH);
+    ctx.globalAlpha = S.bedOpacity;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img,
+      r[0] * img.naturalWidth, r[1] * img.naturalHeight,
+      r[2] * img.naturalWidth, r[3] * img.naturalHeight,
+      0, 0, DW, DH);
+    ctx.globalAlpha = 1;
+  }
+  ctx.strokeStyle = 'rgba(120,140,170,.35)';
+  ctx.lineWidth = 1 / k;
+  ctx.strokeRect(0, 0, DW, DH);
+
+  for (const lay of ORDER) {
+    if (!S.show[lay]) continue;
+    const on = lay === S.active, cfg = LAYERS[lay];
+    if (lay === 'nav') { drawNav(on, k); continue; }
+    const polys = S[lay];
+    for (let i = 0; i < polys.length; i++) {
+      drawPoly(polys[i], cfg, on, false, k, i);
+      if (on && S.sel && S.sel.kind === 'poly' && S.sel.layer === lay && S.sel.poly === i) {
+        ctx.beginPath();
+        ctx.moveTo(polys[i][0][0], polys[i][0][1]);
+        for (let j = 1; j < polys[i].length; j++) ctx.lineTo(polys[i][j][0], polys[i][j][1]);
+        ctx.closePath();
+        ctx.strokeStyle = 'rgba(0,224,255,.9)';
+        ctx.lineWidth = 3 / k;
+        ctx.stroke();
+      }
+    }
+    if (S.draft && S.draft.layer === lay) drawPoly(S.draft.pts, cfg, true, true, k, -1);
+  }
+
+  // 光标十字
+  if (mouse.in && !mouse.down) {
+    ctx.strokeStyle = 'rgba(255,255,255,.16)';
+    ctx.lineWidth = 1 / k;
+    ctx.beginPath();
+    ctx.moveTo(mouse.dx, 0); ctx.lineTo(mouse.dx, DH);
+    ctx.moveTo(0, mouse.dy); ctx.lineTo(DW, mouse.dy);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  if (!img.complete || !img.naturalWidth) {
+    ctx.fillStyle = 'rgba(190,205,225,.7)';
+    ctx.font = '13px -apple-system,"PingFang SC",sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(imgBroken ? '底图 assets/pond-dragon-runtime.png 加载失败（多边形仍可编辑）'
+                           : '底图加载中…（多边形已经在了，可以直接开始标注）', CSSW / 2, CSSH / 2);
+    ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+  }
+}
+
+let rafPending = false;
+function loop() {
+  requestAnimationFrame(loop);
+  if (!dirty || rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => { rafPending = false; if (dirty) { dirty = false; draw(); } });
+}
+
+/* ───────────────────────────── 交互 ───────────────────────────── */
+const mouse = { in:false, down:false, dx:0, dy:0 };
+let drag = null, pan = null, spaceDown = false;
+
+cv.addEventListener('contextmenu', e => e.preventDefault());
+
+cv.addEventListener('pointerdown', e => {
+  const [x, y] = toDesign(e.clientX, e.clientY);
+  mouse.down = true;
+
+  if (e.button === 1 || e.button === 2 || (spaceDown && e.button === 0)) {
+    cv.setPointerCapture(e.pointerId);
+    pan = { sx:e.clientX, sy:e.clientY, ox:view.ox, oy:view.oy };
+    view.userSet = true;
+    cv.style.cursor = 'grabbing';
+    return;
+  }
+  if (e.button !== 0) return;
+  cv.setPointerCapture(e.pointerId);
+
+  const pt = pickPoint(x, y);
+  if (pt) {
+    // 导航层：先选一个点，Shift+点另一个点 = 连边 / 断边
+    if (S.active === 'nav' && e.shiftKey && S.sel && S.sel.kind === 'nav' && S.sel.index !== pt.index) {
+      toggleEdge(S.sel.index, pt.index);
+      return;
+    }
+    select(pt);
+    const p = getPoint(pt);
+    if (p) drag = { sel:pt, orig:[p[0], p[1]], sx:x, sy:y, moved:false, pushed:false };
+    return;
+  }
+
+  if (S.draft) {
+    pushHist();
+    S.draft.pts.push([clamp(Math.round(x), 0, DW), clamp(Math.round(y), 0, DH)]);
+    S.sel = { kind:'draft', index:S.draft.pts.length - 1 };
+    dirty = true; syncUI(); return;
+  }
+
+  if (S.active === 'nav') {
+    pushHist();
+    S.nav.points.push([clamp(Math.round(x), 0, DW), clamp(Math.round(y), 0, DH)]);
+    S.sel = { kind:'nav', index:S.nav.points.length - 1 };
+    dirty = true; syncUI(); return;
+  }
+
+  select(pickPoly(x, y));
+});
+
+cv.addEventListener('pointermove', e => {
+  const [x, y] = toDesign(e.clientX, e.clientY);
+  mouse.dx = x; mouse.dy = y; mouse.in = true;
+
+  if (pan) {
+    view.ox = pan.ox + (e.clientX - pan.sx);
+    view.oy = pan.oy + (e.clientY - pan.sy);
+    dirty = true; return;
+  }
+  if (drag) {
+    if (!drag.moved && dist2(x, y, drag.sx, drag.sy) < 2.5 / view.k) { syncStatus(x, y); return; }
+    if (!drag.pushed) { pushHist(); drag.pushed = true; }
+    drag.moved = true;
+    let nx = x, ny = y;
+    if (e.shiftKey) {
+      if (Math.abs(x - drag.orig[0]) > Math.abs(y - drag.orig[1])) ny = drag.orig[1];
+      else nx = drag.orig[0];
+    }
+    const p = getPoint(drag.sel);
+    // 必须夹在设计空间内：core.js 的 validatePondMaps 要求 UV 落在 [0,1]，
+    // 拖出画布 1px 就会让整个 core.js 载入时抛 invalid boundary coordinate。
+    if (p) { p[0] = clamp(Math.round(nx), 0, DW); p[1] = clamp(Math.round(ny), 0, DH); }
+    dirty = true; syncStatus(x, y); return;
+  }
+  dirty = true; syncStatus(x, y);
+});
+
+function endPointer(e) {
+  mouse.down = false;
+  if (pan) { pan = null; cv.style.cursor = spaceDown ? 'grab' : 'crosshair'; return; }
+  if (drag) {
+    if (drag.moved) { save(); syncUI(); }
+    drag = null;
+  }
+}
+cv.addEventListener('pointerup', endPointer);
+cv.addEventListener('pointercancel', endPointer);
+cv.addEventListener('pointerleave', () => { mouse.in = false; dirty = true; });
+
+cv.addEventListener('dblclick', e => {
+  const [x, y] = toDesign(e.clientX, e.clientY);
+  if (pickPoint(x, y)) return;            // 点在顶点上就别插点，否则会长出重复顶点
+  if (S.draft) return;
+  if (S.active === 'nav') {
+    const i = pickNavEdge(x, y);
+    if (i >= 0) { pushHist(); S.nav.edges.splice(i, 1); dirty = true; syncUI(); }
+    return;
+  }
+  const ed = pickEdge(x, y);
+  if (ed) {
+    pushHist();
+    S[S.active][ed.poly].splice(ed.index + 1, 0, [clamp(Math.round(x), 0, DW), clamp(Math.round(y), 0, DH)]);
+    S.sel = { kind:'vert', layer:S.active, poly:ed.poly, index:ed.index + 1 };
+    dirty = true; syncUI();
+  }
+});
+
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const dx = (mx - view.ox) / view.k, dy = (my - view.oy) / view.k;
+  const f = Math.exp(-e.deltaY * 0.0018);
+  view.k = clamp(view.k * f, 0.15, 8);
+  view.userSet = true;
+  view.ox = mx - dx * view.k; view.oy = my - dy * view.k;
+  dirty = true; syncZoom();
+}, { passive:false });
+
+window.addEventListener('keydown', e => {
+  const tag = e.target && e.target.tagName;
+  if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON') return;
+  const cmd = e.metaKey || e.ctrlKey;
+
+  if (cmd && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if (cmd && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(); return; }
+  if (e.key === 'Enter') { e.preventDefault(); if (S.draft) closeDraft(); return; }
+  if (e.key === 'Escape') {
+    if (S.draft) { pushHist(); S.draft = null; }
+    S.sel = null; dirty = true; syncUI(); return;
+  }
+  if (e.key === ' ') { if (!spaceDown) { spaceDown = true; cv.style.cursor = 'grab'; } e.preventDefault(); return; }
+  if (e.key.startsWith('Arrow') && S.sel) {
+    const step = e.shiftKey ? 10 : 1;
+    if (e.key === 'ArrowLeft')  nudge(-step, 0);
+    if (e.key === 'ArrowRight') nudge(step, 0);
+    if (e.key === 'ArrowUp')    nudge(0, -step);
+    if (e.key === 'ArrowDown')  nudge(0, step);
+    e.preventDefault();
+  }
+});
+window.addEventListener('keyup', e => {
+  if (e.key === ' ') { spaceDown = false; if (!pan) cv.style.cursor = 'crosshair'; }
+});
+
+/* ───────────────────────────── 导出 ───────────────────────────── */
+const fmtPoly = p => '[' + p.map(([x, y]) => `[${x},${y}]`).join(',') + ']';
+const fmtSeq = seq => '[\n' + seq.map(p => '        ' + fmtPoly(p)).join(',\n') + '\n      ]';
+
+function blockWaters() { return '      waters: ' + fmtSeq(S.waters) + ','; }
+function blockRocks()  { return '      rocks: ' + fmtSeq(S.rocks) + ','; }
+function blockOcc()    { return '      occluders: ' + fmtSeq(S.occluders) + ','; }
+function blockNav() {
+  const pts = S.nav.points.map(([x, y]) => `        [${(x / DW).toFixed(5)},${(y / DH).toFixed(5)}]`);
+  const rows = [];
+  for (let i = 0; i < S.nav.edges.length; i += 6) {
+    rows.push('        ' + S.nav.edges.slice(i, i + 6).map(([a, b]) => `[${a},${b}]`).join(','));
+  }
+  return '      nav: {\n        points: [\n' + pts.join(',\n') + '\n        ],\n        edges: [\n' +
+         rows.join(',\n') + '\n        ]\n      },';
+}
+
+function buildOut(kind) {
+  if (kind === 'waters')    return blockWaters();
+  if (kind === 'rocks')     return blockRocks();
+  if (kind === 'occluders') return blockOcc();
+  if (kind === 'nav')       return blockNav();
+  if (kind === 'json')      return JSON.stringify({ waters:S.waters, rocks:S.rocks, occluders:S.occluders, nav:S.nav }, null, 1);
+  return [
+    '      // 由标注器导出，可直接替换 core.js 中 dragon 的 map 字面量',
+    blockWaters(),
+    blockRocks(),
+    blockNav(),
+    blockOcc()
+  ].join('\n');
+}
+
+function refreshOut() {
+  const what = document.getElementById('what').value;
+  document.getElementById('result').value = buildOut(what);
+  // 体检
+  const bad = [];
+  if (!coreOk) bad.push('没读到 core.js，用的是内置备份');
+  for (const lay of ['waters','rocks','occluders']) {
+    S[lay].forEach((p, i) => { if (p.length < 3) bad.push(`${LAYERS[lay].name} #${i} 只有 ${p.length} 个点`); });
+  }
+  S.nav.edges.forEach(([a, b]) => {
+    if (!S.nav.points[a] || !S.nav.points[b]) bad.push(`导航边 [${a},${b}] 指向不存在的点`);
+  });
+  document.getElementById('note').innerHTML = bad.length
+    ? `<span class="warn">⚠ ${bad.length} 处问题：${bad.slice(0, 3).join('；')}${bad.length > 3 ? ' …' : ''}</span>`
+    : '';
+}
+
+/* ───────────────────────────── UI 同步 ───────────────────────────── */
+const tabsEl = document.getElementById('tabs');
+const visEl = document.getElementById('vis');
+
+for (const lay of ORDER) {
+  const b = document.createElement('button');
+  b.className = 'tab'; b.dataset.layer = lay;
+  b.innerHTML = LAYERS[lay].name + '<span class="n"></span>';
+  b.onclick = () => switchLayer(lay);
+  tabsEl.appendChild(b);
+
+  const lb = document.createElement('label');
+  lb.innerHTML = `<input type="checkbox" checked data-vis="${lay}">` +
+    `<span class="sw" style="background:${LAYERS[lay].stroke}"></span>` +
+    `<span>${LAYERS[lay].name}</span><span class="n"></span>`;
+  lb.querySelector('input').onchange = ev => { S.show[lay] = ev.target.checked; dirty = true; };
+  visEl.appendChild(lb);
+}
+
+function syncZoom() {
+  document.getElementById('zoom').textContent = Math.round(view.k * 100) + '%';
+}
+
+function syncStatus(x, y) {
+  const el = document.getElementById('stat');
+  const st = (x !== undefined)
+    ? `光标 ${Math.round(x)}, ${Math.round(y)}`
+    : '光标 —';
+  let selTxt = '未选中';
+  const s = S.sel;
+  if (selValid(s)) {
+    if (s.kind === 'nav')   selTxt = `导航点 #${s.index}`;
+    if (s.kind === 'vert')  selTxt = `${LAYERS[s.layer].name} #${s.poly} 顶点 ${s.index}`;
+    if (s.kind === 'draft') selTxt = `草稿 顶点 ${s.index}`;
+    if (s.kind === 'poly')  selTxt = `${LAYERS[s.layer].name} #${s.poly}`;
+  }
+  el.innerHTML = `${st}<br>选中：${selTxt}`;
+}
+
+function syncUI() {
+  for (const lay of ORDER) {
+    const tab = tabsEl.querySelector(`[data-layer="${lay}"]`);
+    tab.classList.toggle('on', lay === S.active);
+    const n = lay === 'nav' ? S.nav.points.length : S[lay].length;
+    tab.querySelector('.n').textContent = n;
+    const lb = visEl.querySelector(`[data-vis="${lay}"]`);
+    lb.checked = S.show[lay];
+    lb.closest('label').querySelector('.n').textContent =
+      lay === 'nav' ? `${S.nav.points.length} 点 / ${S.nav.edges.length} 边` : n;
+  }
+  const isNav = S.active === 'nav';
+  document.getElementById('btn-new').disabled = isNav;
+  document.getElementById('btn-close').disabled = !S.draft;
+  document.getElementById('btn-del').disabled = !selValid(S.sel);
+  document.getElementById('btn-undo').disabled = !hist.undo.length;
+  document.getElementById('btn-redo').disabled = !hist.redo.length;
+  document.getElementById('hint').textContent = isNav
+    ? '点空白加导航点 · 拖动点移动 · 选中一点后 Shift+点另一点=连边/断边 · 双击边删除'
+    : '拖动顶点调整 · 双击边上插入顶点 · 点内部选中整个多边形 · 方向键微调（Shift ×10）';
+  syncStatus();
+  refreshOut();
+}
+
+/* ───────────────────────────── 按钮 ───────────────────────────── */
+document.getElementById('btn-new').onclick = newDraft;
+document.getElementById('btn-close').onclick = closeDraft;
+document.getElementById('btn-del').onclick = deleteSel;
+document.getElementById('btn-undo').onclick = undo;
+document.getElementById('btn-redo').onclick = redo;
+document.getElementById('btn-fit').onclick = () => { view.userSet = false; fitView(); };
+document.getElementById('btn-100').onclick = () => {
+  const cx = (CSSW / 2 - view.ox) / view.k, cy = (CSSH / 2 - view.oy) / view.k;
+  view.k = 1; view.ox = CSSW / 2 - cx; view.oy = CSSH / 2 - cy;
+  view.userSet = true;
+  dirty = true; syncZoom();
+};
+
+document.getElementById('btn-clear').onclick = () => {
+  const isNav = S.active === 'nav';
+  if (!confirm(`清空「${LAYERS[S.active].name}」这一层？可以用 Ctrl+Z 撤销。`)) return;
+  pushHist();
+  if (isNav) { S.nav.points = []; S.nav.edges = []; }
+  else S[S.active] = [];
+  S.sel = null; S.draft = null;
+  dirty = true; syncUI();
+};
+
+document.getElementById('btn-reset').onclick = () => {
+  if (!confirm('恢复到 core.js 里的源码数据？当前标注会被覆盖（可先复制导出内容备份）。')) return;
+  pushHist();
+  const src = fromCore() || FALLBACK;
+  S.waters = clone(src.waters); S.rocks = clone(src.rocks);
+  S.occluders = clone(src.occluders); S.nav = clone(src.nav);
+  S.sel = null; S.draft = null;
+  dirty = true; syncUI(); save();
+};
+
+document.getElementById('what').onchange = refreshOut;
+
+document.getElementById('btn-copy').onclick = () => {
+  const t = document.getElementById('result');
+  const done = () => {
+    const ok = document.getElementById('copy-ok');
+    ok.textContent = '已复制 ✓';
+    setTimeout(() => { ok.textContent = ''; }, 1500);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(t.value).then(done, () => { t.select(); document.execCommand('copy'); done(); });
+  } else {
+    t.select(); document.execCommand('copy'); done();
+  }
+};
+
+document.getElementById('bedop').oninput = e => {
+  S.bedOpacity = e.target.value / 100;
+  document.getElementById('bedopv').textContent = e.target.value + '%';
+  dirty = true;
+};
+
+/* ───────────────────────────── 启动 ───────────────────────────── */
+const restored = loadInitial(true);
+cv.style.cursor = 'crosshair';
+resize();
+fitView();
+syncUI();
+if (restored) {
+  const ok = document.getElementById('copy-ok');
+  ok.textContent = '已恢复上次标注（本地缓存）';
+  setTimeout(() => { ok.textContent = ''; }, 4000);
+}
+
+new ResizeObserver(() => { resize(); }).observe(stage);
+window.addEventListener('resize', () => { resize(); });
+loop();
+})();
+</script>
+</body>
+</html>

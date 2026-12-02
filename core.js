@@ -34,6 +34,25 @@
   const MAP_GUIDE = Object.freeze({ width: 2048, height: 1152 });
   const DESIGN_SPACE = Object.freeze({ width: 2560, height: 1440 });
   const mapPoint = ([x,y]) => [x / MAP_GUIDE.width, y / MAP_GUIDE.height];
+  // The pond is not seen from straight above: the view is a slanted one, so the far bank lies further
+  // from the eye than the water at the near edge. What rests on the surface — a pellet, a ripple — is
+  // therefore drawn for its place in the scene. t is that place, 0 at the far edge and 1 at the near one.
+  // k is how large a thing of a given size reads there (near water is closer, so bigger); squash is the
+  // ratio of a circle lying flat on the water (a distant circle is foreshortened into a flat ellipse, a
+  // near one is nearly round). Both climb smoothly from the far edge to the near one.
+  function surfaceView(t) {
+    t = clamp(t, 0, 1);
+    return { k: .74 + .48 * t, squash: .46 + .26 * t * t };
+  }
+  // Koi and turtles are solid animals, not flat discs lying on the water, so their near/far size
+  // difference is stronger than a ripple's while the vertical squash stays gentle: a turtle high up
+  // the pond must plainly read as smaller than one close to the eye without looking like a cut-out.
+  // .55→1.45 那版差到 2.6 倍：同一条鱼贴到画面上沿就缩成一小半，换到下沿又胀大一圈，
+  // 池子里的鱼看着忽大忽小。收到 1.75 倍，远近还看得懂，但不会让人以为换了一条鱼。
+  function creatureView(t) {
+    t = clamp(t, 0, 1);
+    return { k: .70 + .52 * t, squash: .78 + .22 * t };
+  }
   const POND_MAP = {
     width:DESIGN_SPACE.width,height:DESIGN_SPACE.height,
     water:[
@@ -130,13 +149,87 @@
       [1457,745],[1435,719],[1420,687]],
       [[1634,720],[1660,701],[1688,702],[1716,715],[1737,736],
        [1751,765],[1758,796],[1751,826],[1733,850],[1708,864],
-       [1681,868],[1654,855],[1631,834],[1616,807],[1610,776],[1618,746]]])
+       [1681,868],[1654,855],[1631,834],[1616,807],[1610,776],[1618,746]]]),
+    // Dragon Gate: one connected waterway; white-marked stones are dry; pillars, the right
+    // channel and the blue rock occlude koi (drawn smaller and hazier behind them).
+    dragon: (() => {
+      const map = {
+      waters: [
+      [
+        [2321,1070],[2260,977],[2192,936],[2236,881],[2153,864],[2099,842],[2116,818],[2064,798],
+        [1981,787],[1933,752],[1964,678],[1998,625],[2038,599],[2110,600],[2099,554],[2048,540],
+        [2050,511],[1992,495],[1936,498],[1932,415],[1588,335],[1144,364],[1023,426],[1241,507],
+        [1241,542],[1144,621],[1084,738],[959,725],[901,701],[830,695],[821,665],[657,585],
+        [509,489],[462,546],[446,613],[472,659],[473,692],[514,719],[520,752],[499,764],
+        [425,773],[410,785],[422,834],[414,855],[358,875],[225,886],[202,905],[116,912],
+        [84,906],[66,925],[0,932],[0,1438],[2090,1440],[2119,1394],[2046,1366],[2032,1335],
+        [1977,1311],[2019,1193]
+      ]
+      ],
+      rocks: [
+      [
+        [1699,458],[1585,510],[1583,526],[1566,537],[1561,560],[1480,598],[1420,600],[1378,613],
+        [1319,632],[1306,647],[1262,756],[1244,802],[1300,821],[1274,847],[1300,860],[1338,865],
+        [1392,858],[1413,866],[1392,884],[1394,908],[1361,915],[1316,941],[1320,968],[1368,985],
+        [1400,993],[1390,1009],[1415,1031],[1471,1038],[1448,1062],[1470,1085],[1547,1097],[1575,1092],
+        [1587,1108],[1636,1126],[1672,1124],[1667,1141],[1687,1161],[1729,1176],[1819,1216],[1870,1146],
+        [2010,1069],[1963,975],[1954,951],[1916,938],[1856,930],[1835,898],[1789,885],[1746,882],
+        [1691,856],[1633,807],[1656,795],[1654,777],[1684,775],[1709,763],[1705,750],[1729,746],
+        [1757,731],[1840,703],[1861,643],[1890,607],[1915,590],[1867,576],[1841,510],[1766,479],
+        [1825,461],[1759,430]
+      ],
+      // 上潭新增的一块石头（用户标注）。
+      [
+        [1426,528],[1363,511],[1307,494],[1312,466],[1345,442],[1401,436],[1408,422],[1446,412],
+        [1479,413],[1562,421],[1583,432],[1586,446],[1538,458],[1538,466],[1505,470],[1506,485],
+        [1455,506],[1436,527]
+      ]
+      ],
+      // Navigation loop, re-annotated against the painted water: node 0 sits in the lower pond, the
+      // chain climbs the broad left channel to the head pool (7), then drops back down the right-hand
+      // run (15-19) and returns along the shallow south shelf (20-23) to 0. Every leg is sampled at
+      // koi body margin, so the loop stays wet.
+      nav: {
+        points: [
+          [0.35781,0.68125],[0.23320,0.50347],[0.44375,0.56111],[0.47187,0.47222],
+          [0.51484,0.39306],[0.50742,0.34236],[0.47422,0.28194],[0.60078,0.26181],
+          [0.70313,0.29167],[0.74219,0.33333],[0.76445,0.37639],[0.79922,0.39653],
+          [0.75234,0.44861],[0.73672,0.50208],[0.69414,0.55903],[0.75664,0.59861],
+          [0.86484,0.68542],[0.81211,0.75486],[0.75117,0.82708],[0.72148,0.92500],
+          [0.55703,0.87708],[0.41055,0.97917],[0.44922,0.78958],[0.24531,0.92361]
+        ],
+        edges: [
+          [0,1],[1,2],[2,3],[3,4],[4,5],[5,6],
+          [6,7],[7,8],[8,9],[9,10],[10,11],[11,12],
+          [12,13],[13,14],[14,15],[15,16],[16,17],[17,18],
+          [18,19],[19,20],[20,21],[21,22],[22,23],[23,0]
+        ]
+      },
+      occluders: [
+      // 龙门左柱下段石基（用户标注）。
+      [[1419,341],[1480,334],[1473,432],[1416,433],[1419,355]],
+      // 龙门右柱下段石基（用户标注）。
+      [[1623,336],[1689,348],[1683,473],[1616,501],[1616,440],[1621,362]],
+      // 右下角石拱洞（用户标注的石头区域，洞口水面留空）。
+      [[1959,952],[2032,927],[2100,918],[2190,937],[2269,978],[2320,1060],[2309,1136],[2124,1222],[2043,1195],[2047,1165],[2038,1114],[2018,1070],[1938,1106],[1913,1119],[1898,1129],[1885,1137],[1873,1146],[1863,1158],[1885,996],[1960,953]]
+      ],
+      };
+      const cvt = poly => poly.map(([x,y]) => mapPoint([x*0.8,y*0.8]));
+      map.waters=map.waters.map(cvt); map.rocks=map.rocks.map(cvt); map.occluders=map.occluders.map(cvt);
+      // The painted scene is one connected sheet of water, but the channels between its pools are
+      // painted narrow: with a full-body margin the koi get split into isolated basins and each one
+      // swims forever in its own puddle. Slim the swimming margin on this scene only, so the whole
+      // waterway is connected at swimming size and every koi can reach every pool.
+      map.fishMarginScale = .17;
+      return { width: DESIGN_SPACE.width, height: DESIGN_SPACE.height, ...map };
+    })(),
   };
   const SEASONS = {
     spring:{name:'春',title:'春暖花开',image:'assets/pond-runtime.png',thumbnail:'assets/pond-spring-thumb.jpg',weather:'sunny'},
     summer:{name:'夏',title:'绿荫盛夏',image:'assets/pond-summer-runtime.png',thumbnail:'assets/pond-summer-thumb.jpg',weather:'sunny'},
     autumn:{name:'秋',title:'枫染清池',image:'assets/pond-autumn-runtime.png',thumbnail:'assets/pond-autumn-thumb.jpg',weather:'sunny'},
-    winter:{name:'冬',title:'白雪映池',image:'assets/pond-winter-runtime.png',thumbnail:'assets/pond-winter-thumb.jpg',weather:'snow'}
+    winter:{name:'冬',title:'白雪映池',image:'assets/pond-winter-runtime.png',thumbnail:'assets/pond-winter-thumb.jpg',weather:'snow'},
+    dragon:{name:'龙',title:'鱼跃龙门',image:'assets/pond-dragon-runtime.png',thumbnail:'assets/pond-dragon-thumb.jpg',weather:'sunny'}
   };
   function polygonSample(points,x,y,out) {
     let inside=false,best=Infinity,qx=0,qy=0,ex=0,ey=0;
@@ -163,11 +256,34 @@
     constructor(width,height,imageToScreen,map=POND_MAP) {
       this.width=width;this.height=height;
       const transform=points=>points.map(([u,v])=>imageToScreen(u*map.width,v*map.height));
-      this.water=transform(map.water);this.rocks=map.rocks.map(transform);
-      this.rockSample={};this.containsSample={};this.projectSample={};
+      // A pond can be one sheet of water or several pools split by stone; `waters` is the union.
+      this.waters=(map.waters||[map.water]).map(transform);
+      this.water=this.waters[0]; // back-compat: the primary shoreline
+      this.rocks=map.rocks.map(transform);
+      // Foreground objects a koi can swim behind: rendered smaller and hazier (see scene.koi).
+      this.occluders=(map.occluders||[]).map(transform);
+      this.fishMarginScale=map.fishMarginScale||1;
+      this.nav=map.nav?{points:map.nav.points.map(([u,v])=>imageToScreen(u*map.width,v*map.height)),edges:map.nav.edges}:null;
+      this.flow=(map.flow||[]).map(z=>({points:z.poly.map(([u,v])=>imageToScreen(u*map.width,v*map.height))}));
+      this.rockSample={};this.containsSample={};this.projectSample={};this.waterSample={};
+    }
+    // How deep a koi sits behind a foreground object (0 = clear water, 1 = fully behind).
+    occlusion(x,y) {
+      if(!this.occluders||!this.occluders.length)return 0;
+      let best=0;
+      for(const poly of this.occluders){
+        const d=polygonSample(poly,x,y,this.rockSample).distance;
+        if(d>0)best=Math.max(best,Math.min(1,d/(22*(this.scale||1))));
+      }
+      return best;
     }
     sample(x,y,out={}) {
-      polygonSample(this.water,x,y,out);
+      // Take the most favourable water body: inside any pool counts as water.
+      polygonSample(this.waters[0],x,y,out);
+      for(let i=1;i<this.waters.length;i++){
+        const p=polygonSample(this.waters[i],x,y,this.waterSample);
+        if(p.distance>out.distance){out.distance=p.distance;out.nx=p.nx;out.ny=p.ny;}
+      }
       for(const rock of this.rocks){const p=polygonSample(rock,x,y,this.rockSample);p.distance=-p.distance;p.nx=-p.nx;p.ny=-p.ny;if(p.distance<out.distance){out.distance=p.distance;out.nx=p.nx;out.ny=p.ny;}}
       if(x<out.distance){out.distance=x;out.nx=1;out.ny=0;}
       if(this.width-x<out.distance){out.distance=this.width-x;out.nx=-1;out.ny=0;}
@@ -239,9 +355,10 @@
   // Runtime-only swimming state; never persisted.
   function wake(f, random) {
     if (f.v !== undefined) return;
-    f.v = 0; f.turn = 0; f.thrust = 0; f.amp = .25; f.beating = false; f.idle = 0;
+    f.v = 0; f.turn = 0; f.thrust = 0; f.amp = .25; f.beating = false; f.idle = 0; f.leap = 0;
     f.depth = .25 + random() * .55; f.depthGoal = f.depth;
-    f.goal = null; f.goalTime = 0; f.rest = 0; f.flee = 0; f.fleeAngle = 0;
+    f.goal = null; f.goalTime = 0; f.navPath = null; f.foodNav = null; f.rest = 0; f.flee = 0; f.fleeAngle = 0;
+    f.foodT = 0; f.yieldHold = 0; f.yieldSide = 1;
     f.cruise = (.3 + random() * .22) * clamp(Number(f.speed) || 1, .5, 1.5);
     // Old koi keep to a gentler pace.
     const age = koiAge(f);
@@ -252,6 +369,11 @@
     f.react = clamp(.15 + random() * .9 + (traits.react - .5) * .35, .08, 1.25);
     f.appetite = clamp(.55 + random() * .45 + (traits.appetite - .8) * .3, .45, 1.05);
     f.scatter = traits.scatter; f.company = traits.company;
+    // The three rules of a school — keep clear of the next body, swim the way the others swim, stay
+    // with the group — apply to every koi. How hard a fish acts on the last two is temperament: a tame
+    // one schools tightly, a loner barely joins, a greedy one only cares about the next pellet.
+    f.align = clamp(.5 + traits.company * .55, .15, .95);
+    f.cohere = clamp(.34 + traits.company * .6, 0, .92);
     f.spine = null; f.spineSeg = 0;
   }
   // Head-led chain: the front of the body is rigid, the rest follows the path the head swam.
@@ -284,7 +406,10 @@
     for (let i = 0; i <= n; i++) {
       const a = Math.max(0, i - 1), b = Math.min(n, i + 1);
       let tx = p[a*2] - p[b*2], ty = p[a*2+1] - p[b*2+1]; const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
-      const u = i / n, env = .05 + .95 * Math.pow(Math.max(0, (u - .2) / .8), 1.5), lat = amp * env * Math.sin(f.phase - u * 5.4);
+      // The wave runs down the whole body, not just the tail. A koi propels herself with an S-shape
+      // that starts behind the gills; an envelope that stayed at zero until 20% of the length made
+      // the front half dead straight and the fish looked like a rigid torpedo between strokes.
+      const u = i / n, env = .12 + .88 * Math.pow(Math.max(0, (u - .02) / .98), 1.35), lat = amp * env * Math.sin(f.phase - u * 5.4);
       out[i*4] = p[i*2] - ty * lat; out[i*4+1] = p[i*2+1] + tx * lat;
     }
     for (let i = 0; i <= n; i++) {
@@ -294,14 +419,69 @@
     }
     return out;
   }
+  // --- Body capsules ---------------------------------------------------------------------------
+  // A koi is long and thin, so a circular footprint is the wrong shape for collisions: two fish
+  // crossing at a right angle were still 62px apart by centre, well inside the old radius, yet one
+  // nose was buried 20px into the other's flank. Each fish is therefore a capsule — a segment along
+  // her heading, from gill to tail root, thickened by half a body — and the collision test is the
+  // distance between two capsules. They may then pass flank to flank while the nose-to-tail gap
+  // still holds, which is what a shoal actually does.
+  const CAPSULE_A = {}, CAPSULE_B = {}, CAPSULE_HIT = { pen: 0, d: 0, nx: 0, ny: 0 };
+  function capsule(a, w, h, sc, out) {
+    const s = a.size * sc, c = Math.cos(a.angle), si = Math.sin(a.angle), half = BODY.length * .5 * s;
+    // The body is not centred on the fish's position: nose 34 forward, tail 58 back.
+    const back = (BODY.nose + BODY.tail) * .5 * s;
+    out.mx = a.x * w + c * back; out.my = a.y * h + si * back;
+    out.ux = c * half; out.uy = si * half;
+    out.r = BODY.half * s;
+    return out;
+  }
+  // Closest distance between two capsules, with the unit vector that pushes A off B.
+  function capsuleHit(a, b, w, h, sc, out = CAPSULE_HIT) {
+    const A = capsule(a, w, h, sc, CAPSULE_A), B = capsule(b, w, h, sc, CAPSULE_B);
+    const ax = A.mx - A.ux, ay = A.my - A.uy, ux = A.ux * 2, uy = A.uy * 2;
+    const bx = B.mx - B.ux, by = B.my - B.uy, vx = B.ux * 2, vy = B.uy * 2;
+    // Closest points by alternating projection: project onto one segment, then the other, three
+    // times. The closed-form segment-segment solution degenerates for parallel bodies — exactly the
+    // case of two koi swimming abreast — and a wrong answer there either fused them or shoved them
+    // apart. This converges in a couple of passes for every orientation, parallel included.
+    let s = .5, t = .5;
+    for (let k = 0; k < 3; k++) {
+      let qx = bx + vx * t, qy = by + vy * t;
+      s = ((qx - ax) * ux + (qy - ay) * uy) / (ux * ux + uy * uy || 1);
+      s = s < 0 ? 0 : s > 1 ? 1 : s;
+      const px = ax + ux * s, py = ay + uy * s;
+      t = ((px - bx) * vx + (py - by) * vy) / (vx * vx + vy * vy || 1);
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+    }
+    const px = ax + ux * s, py = ay + uy * s, qx = bx + vx * t, qy = by + vy * t;
+    let dx = px - qx, dy = py - qy, d = Math.hypot(dx, dy);
+    const r = A.r + B.r;
+    if (d > 1e-4) { out.nx = dx / d; out.ny = dy / d; }
+    else {
+      // The two segments are touching: pick the push direction from the line between the fish, but
+      // keep `d` — overwriting it here with the centre distance made `pen` hugely negative for any
+      // pair that was genuinely in contact, which silently switched the collision off.
+      const cx = (a.x - b.x) * w, cy = (a.y - b.y) * h, cd = Math.hypot(cx, cy);
+      if (cd > 1e-4) { out.nx = cx / cd; out.ny = cy / cd; } else { out.nx = 1; out.ny = 0; }
+    }
+    out.d = d; out.r = r; out.pen = r - d;
+    return out;
+  }
   class PondSimulation {
     constructor(fish,width,height,random=Math.random) { this.fish=fish; this.width=width; this.height=height; this.random=random; this.food=[]; this.totalEaten=0; this.scale=1; this.time=0; this.obstacles=[]; this.events=[]; this.habitat=null;
       // Who swims beside whom: a running tally of nearby pairs, used by the collection's profiles.
       this.bonds=new Map(); this.tick=0;
       this.foodDistances=new WeakMap();this.foodSample={};this.poseScratch=new Float32Array((BODY.segments+1)*4);
       // Reused edge samples for steering, so a swimming koi does not allocate two objects a frame.
-      this.edgeSample={};this.edgeSampleB={}; }
+      this.edgeSample={};this.edgeSampleB={};this.narrowSample={}; }
     isWater(x,y,margin=0) { return this.habitat?this.habitat.contains(x,y,margin):x>=margin&&x<=this.width-margin&&y>=margin&&y<=this.height-margin; }
+    // Lily-pad clusters are obstacles the koi steer around, not water. A collision push must respect
+    // them too, or a shove from a crowded neighbour lands her inside the leaves.
+    insideObstacle(x,y) {
+      for(const ob of this.obstacles){const dx=x-ob.x,dy=y-ob.y;if(dx*dx+dy*dy<ob.r*ob.r)return true;}
+      return false;
+    }
     foodIsWater(p,margin) {
       const habitat=this.habitat;
       if(!habitat)return this.isWater(p.x,p.y,margin);
@@ -315,7 +495,7 @@
       }
       return cached.distance>=margin-1e-6;
     }
-    fishMargin(f) { return (Math.abs(BODY.tail)+BODY.half+7)*f.size*this.scale+5; }
+    fishMargin(f) { return ((Math.abs(BODY.tail)+BODY.half+7)*f.size*this.scale+5)*(this.habitat?.fishMarginScale||1); }
     feedingMargin() {
       // Leave room for at least one koi to line up its mouth and turn around a pellet.
       let margin=Infinity;
@@ -332,7 +512,7 @@
       if(this.isWater(f.x*this.width,f.y*this.height,margin))return;
       const p=this.habitat.project(f.x*this.width,f.y*this.height,margin);
       if(p){
-        f.x=p[0]/this.width;f.y=p[1]/this.height;f.spine=null;f.goal=null;
+        f.x=p[0]/this.width;f.y=p[1]/this.height;f.spine=null;f.goal=null;f.navPath=null;f.foodNav=null;
         // A small way on rather than a dead stop: with the speed at zero the tailbeat rate collapsed to the
         // idle floor, and a koi pinned against the bank looked frozen instead of easing along it.
         f.v=Math.min(f.v,L*.2);
@@ -374,7 +554,7 @@
     setShelters(points) { this.shelters = points && points.length ? points : null; }
     setHabitat(habitat) {
       this.habitat=habitat;
-      for(const f of this.fish){wake(f,this.random);this.confineFish(f);f.goal=null;f.spine=null;f.bankHold=0;f.bankSide=0;}
+      for(const f of this.fish){wake(f,this.random);this.confineFish(f);f.goal=null;f.navPath=null;f.foodNav=null;f.spine=null;f.bankHold=0;f.bankSide=0;}
       this.food=this.food.filter(p=>this.isWater(p.x,p.y,4));
       for(const p of this.food)p.feedGoal=null;
     }
@@ -405,8 +585,86 @@
         f.depthGoal=Math.min(.95,f.depth+.35*sc);
       }
     }
+    currentAt(x,y) {
+      const zones=this.habitat?.flow;if(!zones||!zones.length)return 0;
+      for(const zone of zones){
+        const pts=zone.points;let inside=false;
+        for(let i=0,j=pts.length-1;i<pts.length;j=i++){
+          const [ax,ay]=pts[j],[bx,by]=pts[i];
+          if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)inside=!inside;
+        }
+        if(inside)return 1;
+      }
+      return 0;
+    }
+    nearestNav(x,y) {
+      const nav=this.habitat?.nav;if(!nav||!nav.points.length)return -1;
+      let best=-1,d=Infinity;
+      for(let i=0;i<nav.points.length;i++){const [px,py]=nav.points[i],q=(px-x)**2+(py-y)**2;if(q<d){d=q;best=i;}}
+      return best;
+    }
+    navPath(a,b) {
+      const nav=this.habitat?.nav;if(!nav||a<0||b<0||a===b)return null;
+      const adj=Array.from({length:nav.points.length},()=>[]);
+      for(const [i,j] of nav.edges){if(adj[i]&&adj[j]){adj[i].push(j);adj[j].push(i);}}
+      const prev=new Array(nav.points.length).fill(-1),seen=new Uint8Array(nav.points.length),queue=[a];seen[a]=1;
+      for(let head=0;head<queue.length;head++){
+        const cur=queue[head];if(cur===b)break;
+        for(const next of adj[cur])if(!seen[next]){seen[next]=1;prev[next]=cur;queue.push(next);}
+      }
+      if(!seen[b])return null;
+      const path=[];for(let c=b;c!==-1;c=prev[c])path.push(c);return path.reverse();
+    }
+    // A straight dash at a pellet is only possible while the whole line stays in the water. In a
+    // stepped scene a pellet in the lower pond is visible to a koi up in the gate, but the direct
+    // route cuts straight over the stone shelf; without this check she just presses into the rock.
+    waterLineClear(ax,ay,bx,by,margin) {
+      const dx=bx-ax,dy=by-ay,d=Math.hypot(dx,dy),steps=Math.max(2,Math.ceil(d/12));
+      for(let i=1;i<=steps;i++)if(!this.isWater(ax+dx*i/steps,ay+dy*i/steps,margin))return false;
+      return true;
+    }
+    // Route a feeding koi through the painted channel to the pellet's basin, then hand her back to
+    // the direct bite once open water is between them.
+    foodRoute(f,food) {
+      const nav=this.habitat?.nav;
+      if(!nav||nav.points.length<3)return null;
+      const x=f.x*this.width,y=f.y*this.height;
+      const start=this.nearestNav(x,y),goal=this.nearestNav(food.x,food.y);
+      if(start<0||goal<0||start===goal)return null;
+      const path=this.navPath(start,goal);
+      if(!path||path.length<2)return null;
+      const reach=Math.max(28,BODY.length*f.size*this.scale);
+      while(path.length>1&&Math.hypot(nav.points[path[0]][0]-x,nav.points[path[0]][1]-y)<reach)path.shift();
+      return path.length>1?{food,path,index:0}:null;
+    }
     pickGoal(f) {
       const r=this.random,w=this.width,h=this.height,m=.15,span=Math.min(w,h);let best=null,score=-Infinity;
+      // Dramatic scenes can supply a signed route through narrow channels: following it
+      // reaches every cascade instead of picking a random point that lies behind an island.
+      const nav=this.habitat?.nav;
+      if(nav&&nav.points.length>2){
+        const sx=f.x*w,sy=f.y*h,L=BODY.length*f.size*this.scale,start=this.nearestNav(sx,sy);
+        let choices=[];
+        for(let i=0;i<nav.points.length;i++){
+          if(i===start)continue;
+          const path=this.navPath(start,i);
+          if(path&&(path.length>=3||r()<.22))choices.push([i,path]);
+        }
+        if(!choices.length)for(let i=0;i<nav.points.length;i++){if(i===start)continue;const path=this.navPath(start,i);if(path)choices.push([i,path]);}
+        if(choices.length){
+          // Bias exploration toward the upper passages: a purely uniform pick almost
+          // never sends a koi up the cascades on a large pond.
+          const weights=choices.map(([i])=>1+(nav.points[i][1]<h*.55?1.8:0));
+          let roll=r()*weights.reduce((a,b)=>a+b,0),pick=choices.length-1;
+          for(let i=0;i<choices.length;i++){roll-=weights[i];if(roll<=0){pick=i;break;}}
+          const [target,path]=choices[pick];
+          f.goal={x:nav.points[target][0]/w,y:nav.points[target][1]/h};
+          f.goalTime=11+r()*15;
+          f.navPath=path.slice();
+          if(f.navPath[0]===start&&Math.hypot(nav.points[start][0]-sx,nav.points[start][1]-sy)<L*1.6)f.navPath.shift();
+          return;
+        }
+      }
       // In the rain the fish gather under the lotus leaves instead of wandering off somewhere random.
       if(this.shelters&&r()<.55){const s=this.shelters[Math.floor(r()*this.shelters.length)];if(this.isWater(s.x,s.y,this.habitat?this.fishMargin(f):0)){f.goal={x:s.x/w,y:s.y/h};f.goalTime=6+r()*8;return;}}
       for(let i=0;i<(this.habitat?16:8);i++){const gx=m+r()*(1-2*m),gy=m+r()*(1-2*m),dx=(gx-f.x)*w,dy=(gy-f.y)*h,d=Math.hypot(dx,dy);if(!this.isWater(gx*w,gy*h,this.habitat?this.fishMargin(f):0)||this.obstacles.some(o=>Math.hypot(gx*w-o.x,gy*h-o.y)<o.r+40))continue;const sc=-Math.abs(wrap(Math.atan2(dy,dx)-f.angle))*1.2+Math.min(d,span*.6)/span*2+r()*.6;if(sc>score){score=sc;best={x:gx,y:gy};}}
@@ -480,7 +738,29 @@
     }
     swim(f,dt,neighbours=this.fish) {
       const w=this.width,h=this.height,s=f.size*this.scale,L=BODY.length*s,random=this.random;
-      let x=f.x*w,y=f.y*h;const cos=Math.cos(f.angle),sin=Math.sin(f.angle),mx=x+cos*BODY.nose*s,my=y+sin*BODY.nose*s;
+      const flow=this.habitat?this.currentAt(f.x*w,f.y*h):0;
+      // A channel barely wider than the fish is a throughway, not a resting spot. Stopping there
+      // blocks the following koi and reads as being stuck on the stone, so the cruise logic keeps
+      // her moving until there is open water around her again.
+      let narrow=false;
+      if(this.habitat){
+        const clearance=this.habitat.sample(f.x*w,f.y*h,this.narrowSample).distance;
+        narrow=clearance<this.fishMargin(f)+L*.45;
+      }
+      // Above the falls the pools are shallow and open: depth is not a free third dimension for
+      // passing through another koi, so ignore it and keep a real body-to-body gap there.
+      const upperWater=!!(this.habitat?.nav&&f.y<.45);
+      let x=f.x*w,y=f.y*h;const fromX=x,fromY=y;const cos=Math.cos(f.angle),sin=Math.sin(f.angle),mx=x+cos*BODY.nose*s,my=y+sin*BODY.nose*s;
+      // Food interest fades instead of switching off. A whole shoal parked on one pile of pellets
+      // all lost its target on the same frame when the last one was taken, and every koi stepped
+      // back to full cruise and full separation together — the crowd burst apart. The fade has a
+      // per-fish time constant, so they peel off one after another the way real fish do.
+      f.foodClose=false;
+      // The push factor is carried over from last frame, never snapped: whatever the crowd was
+      // already allowed to interpenetrate stays that way and is eased back to a full push over each
+      // fish's own fade, so a piled-up shoal loosens off instead of popping apart on one frame.
+      // Per fish, so they peel off one after another the way real koi do instead of all together.
+      const fadeOut=.5+((f.seed||0)%97)/97*.55;
       let food=null,fd=Infinity;const reach=Math.max(w,h)*f.appetite;
       // A pellet lying closer to the bank than her mouth can reach is not food yet: it is still drifting
       // out to open water. Lunging at it only pinned her against the shore frame after frame.
@@ -491,44 +771,214 @@
       if(f.foodCooldown>0)food=null;
       let gx,gy,want,turnGain=2,maxTurn=1.3,sepW=2.4,boundW=3;
       f.flee=Math.max(0,f.flee-dt);
-      // Startle: a quick C-turn away, then a dash. The turn stays snappy; only the sprint is capped, so the
-      // pond reads calmer without the fish looking sluggish.
-      if(f.flee>0){gx=Math.cos(f.fleeAngle);gy=Math.sin(f.fleeAngle);want=1.9*L;turnGain=9;maxTurn=7;}
+      if(f.patrol>0&&f.patrol-dt<=0){f.patrolLeg=null;f.patrolCooldown=4+random()*4;}
+      f.patrol=Math.max(0,(f.patrol||0)-dt);
+      f.patrolCooldown=Math.max(0,(f.patrolCooldown||0)-dt);
+      // Dragon Gate: the whole waterway is connected, so a patrolling koi simply follows the painted
+      // channel from wherever she is up to the head of the run, then back down to the lower pool, and
+      // repeats. Nothing pins her to one basin — she can leave, meet the others and roam the full pond
+      // as soon as her patrol spell ends.
+      // Food wins over a patrol spell: a koi in the upper pool must be able to break off and follow
+      // the channel down to a pellet instead of continuing her patrol past it.
+      const up=f.patrol>0&&!food&&this.habitat?.nav;
+      if(up){f.rest=0;f.idle*=Math.max(0,1-dt*3);}
+      if(up){
+        const pts=this.habitat.nav.points,hi=pts.length-1,lo=0;
+        if(f.patrolLeg==null||f.patrolLeg<lo||f.patrolLeg>hi)f.patrolLeg=clamp(this.nearestNav(x,y),lo,hi),f.patrolDir=f.patrolLeg>=hi?-1:1;
+        let next=f.patrolLeg+f.patrolDir;
+        if(next>hi){f.patrolDir=-1;next=f.patrolLeg-1;}
+        else if(next<lo){f.patrolDir=1;next=f.patrolLeg+1;}
+        const target=pts[next];
+        const dx=target[0]-x,dy=target[1]-y,d=Math.hypot(dx,dy)||1;
+        if(d<Math.max(L*1.2,22))f.patrolLeg=next;
+        gx=dx/d;gy=dy/d;want=f.cruise*L*1.4;turnGain=4.4;maxTurn=2.4;sepW=2.4;boundW=1.2;
+      }
+      else if(f.flee>0){gx=Math.cos(f.fleeAngle);gy=Math.sin(f.fleeAngle);want=1.9*L;turnGain=9;maxTurn=7;}
       else if(food){
         const dx=food.x-x,dy=food.y-y,d=Math.hypot(dx,dy)||1,err=Math.abs(wrap(Math.atan2(dy,dx)-f.angle));
         gx=dx/d;gy=dy/d;want=clamp(fd/L*1.3,.25,2.2)*L*Math.max(.12,Math.cos(Math.min(err,Math.PI/2))**2);
         // Food under the body can't be reached by pivoting; swim on to open a gap, then come back around.
         if(d<BODY.nose*s*1.15&&err>.6){gx=cos;gy=sin;want=.7*L;}
         // Enough separation that a crowd around one pellet does not fuse into a blob at the bank.
-        turnGain=4.5;maxTurn=3.4;sepW=1.5;boundW=.8;f.depthGoal=.04;
-        if(fd<Math.max(6,7*s)){food.eaten=true;f.eaten++;this.totalEaten++;this.dayEaten=(this.dayEaten||0)+1;f.lastMeal=Date.now();this.events.push({type:'eat',x:food.x,y:food.y,fish:f});}
+        // Once the mouth is within a body-half of it, tighten the turn and ease off the bank and
+        // shoal pushes: at full cruise a koi just orbits a pellet lying in a corner instead of
+        // ever lining her mouth up with it.
+        const closing=fd<L*.55;
+        f.foodClose=closing;
+        turnGain=closing?7:4.5;maxTurn=closing?4.5:3.4;sepW=closing?.6:1.5;boundW=closing?.25:.8;f.depthGoal=.04;
+        if(closing)want=Math.min(want,L*.35);
+        if(fd<Math.max(7,9*s)){food.eaten=true;f.eaten++;this.totalEaten++;this.dayEaten=(this.dayEaten||0)+1;f.lastMeal=Date.now();this.events.push({type:'eat',x:food.x,y:food.y,fish:f});}
       } else {
         f.goalTime-=dt;
         if(!f.goal||f.goalTime<=0||Math.hypot(f.goal.x*w-x,f.goal.y*h-y)<L*1.3)this.pickGoal(f);
-        const a=Math.atan2(f.goal.y*h-y,f.goal.x*w-x)+Math.sin(this.time*.21+f.seed)*.45+Math.sin(this.time*.53+f.seed*1.7)*.2;
+        let aimX=f.goal.x*w,aimY=f.goal.y*h;
+        const nav=this.habitat?.nav;
+        if(nav&&f.navPath&&f.navPath.length){
+          const node=nav.points[f.navPath[0]];
+          if(node){
+            if(Math.hypot(node[0]-x,node[1]-y)<Math.max(L*1.3,22))f.navPath.shift();
+            const next=nav.points[f.navPath[0]];
+            if(next){aimX=next[0];aimY=next[1];}
+          }
+        }
+        const a=Math.atan2(aimY-y,aimX-x)+Math.sin(this.time*.21+f.seed)*.45+Math.sin(this.time*.53+f.seed*1.7)*.2;
         gx=Math.cos(a);gy=Math.sin(a);
-        f.rest=Math.max(0,f.rest-dt);if(f.rest<=0&&random()<dt*.02)f.rest=2+random()*4;
+        f.rest=Math.max(0,f.rest-dt);
+        if(narrow){f.rest=0;f.idle*=Math.max(0,1-dt*5);}  // keep the channel clear
+        else if(f.rest<=0&&random()<dt*.02)f.rest=2+random()*4;
         // Easing into and out of a rest, instead of the target speed jumping when the timer runs out.
         f.idle+=((f.rest>0?1:0)-f.idle)*Math.min(1,dt*1.4);
         want=f.cruise*L*(1-.88*f.idle);
+        if(narrow)want=Math.max(want,f.cruise*L*.72);
         if(random()<dt*.015)f.depthGoal=.15+random()*.75;
       }
-      // Neighbours: keep personal space, sidestep head-on meetings, loosely match heading.
-      let sx=0,sy=0,ax=0,ay=0,cx=0,cy=0,companions=0;
+      // Food on the far side of a stone is not a straight swim. Follow the painted channel node by
+      // node until the pellet is in open water from here, then take the bite directly.
+      if(!food)f.foodNav=null;
+      else if(f.flee<=0&&!up&&this.habitat?.nav){
+        const clearance=Math.max(4,this.fishMargin(f)*.5);
+        let route=f.foodNav;
+        if(route&&!route.direct&&this.waterLineClear(x,y,food.x,food.y,clearance))route=f.foodNav=null;
+        if(!route&&!this.waterLineClear(x,y,food.x,food.y,clearance))route=f.foodNav=this.foodRoute(f,food);
+        if(route&&!route.direct){
+          const nav=this.habitat.nav,node=nav.points[route.path[route.index]];
+          if(node){
+            const dx=node[0]-x,dy=node[1]-y,d=Math.hypot(dx,dy)||1;
+            gx=dx/d;gy=dy/d;want=f.cruise*L*1.5;
+            // Let the route lead: edge repulsion must not turn a bend in the channel into a wall.
+            turnGain=5;maxTurn=3.6;sepW=.8;boundW=.45;
+            if(d<Math.max(30,L*1.15)){
+              if(route.index<route.path.length-1)route.index++;
+              else if(this.waterLineClear(x,y,food.x,food.y,Math.max(4,clearance*.5)))f.foodNav={food,direct:true};
+            }
+          }
+        }
+      }
+      // Crossing a cascade: faster, shallower, more violent tailbeat.
+      if(flow){want*=1+flow*.85;turnGain+=flow*2;f.depthGoal+=(.18-f.depthGoal)*Math.min(1,dt*2.4*flow);}
+      // The fade itself. With no pellet in reach, interest decays at this fish's own rate instead of
+      // stopping dead: the throttle comes back gradually, the shoal pushes come back gradually, and
+      // the collision push is carried over and then eased back to full. When the last pellet went all
+      // three used to snap in the same frame, and a crowd pressed a body apart burst outward at once.
+      f.foodT=(f.foodT||0)+((food?1:0)-(f.foodT||0))*Math.min(1,dt*(food?12:fadeOut));
+      if(!food&&f.foodT>.01){
+        const t=f.foodT;
+        sepW+=(1.1-sepW)*t;
+        want*=1-.35*t;
+      }
+      // Neighbours. Three rules, in the order a fish weights them: keep clear of the bodies around her,
+      // swim the way they swim, and stay with the group.
+      // Flocking only steers a koi that is simply cruising: chasing a pellet or bolting from a hand has a
+      // heading of its own, and the school must not overrule it. A channel narrow enough that she cannot
+      // rest in it still schools — a queue of koi following each other is the clearest school there is —
+      // so only cohesion is held back there, since that is the rule that would press her into the stone.
+      const flock=!food&&f.flee<=0;
+      const routed=!!(f.navPath&&f.navPath.length);
+      let avoidX=0,avoidY=0,ax=0,ay=0,cx=0,cy=0,mates=0,weight=0,block=0,contact=0,evade=0;
       for(const o of neighbours){
         if(o===f)continue;const ox=o.x*w-x,oy=o.y*h-y,d=Math.hypot(ox,oy);if(d<1e-6)continue;
-        const R=(L+BODY.length*o.size*this.scale)*.52,near=1-Math.min(1,Math.abs(o.depth-f.depth)*1.6);
-        if(d<R){const k=(1-d/R)**2*near;sx-=ox/d*k;sy-=oy/d*k;}
-        if((ox*cos+oy*sin)/d>.8&&d<L*1.6&&near>.3){const side=(oy*cos-ox*sin)>0?-1:1,k=.35*(1-d/(L*1.6));sx-=sin*side*k;sy+=cos*side*k;}
-        if(!food&&d<L*2.5){ax+=Math.cos(o.angle);ay+=Math.sin(o.angle);}
-        // Fish that like company drift toward their neighbours.
-        if(f.company>0&&d<L*3.6){cx+=ox;cy+=oy;companions++;}
+        // Elsewhere a koi may slip under or over another at a different depth; at the same depth
+        // — and everywhere in the upper pool — they share the same water.
+        const near=upperWater?1:1-Math.min(1,Math.abs(o.depth-f.depth)*1.6);
+        // She moves herself and nothing else. There is no push and no radial repulsion here: nothing
+        // displaces another body, and nobody squeezes her aside just for swimming beside her. What a
+        // neighbour does is make her turn and ease off. Everything below therefore only ever feeds
+        // her own heading.
+        const rSum=BODY.half*(f.size+o.size)*this.scale;
+        if(near>0&&d<L*3.4){
+          // Her reading of the water is a prediction, not a touch: where would the two of them come
+          // closest if neither turned? A koi that only reacts once a nose is already inside a flank has
+          // no gentle way out — the bodies are overlapping by then and the only remedy left is a shove.
+          // Reading the closing course lets her see a meeting coming and start the turn while there is
+          // still water to turn in, which is what makes this look like fish rather than billiards.
+          const rvx=o.v*Math.cos(o.angle)-f.v*cos,rvy=o.v*Math.sin(o.angle)-f.v*sin,rv2=rvx*rvx+rvy*rvy;
+          const tc=rv2>1e-3?-(ox*rvx+oy*rvy)/rv2:0;
+          const t=clamp(tc,0,1.4),mx=ox+rvx*t,my=oy+rvy*t,miss=Math.hypot(mx,my);
+          // The gap she insists on at the pass. It is deliberately no wider than a shoal's own spacing:
+          // two koi swimming abreast are not a threat and must not be read as one, or the whole pond
+          // spends its time flinching away from itself instead of swimming.
+          const need=rSum*2.4+14;
+          if(tc>0&&miss<need){
+            const u=clamp((need-miss)/need,0,1)*near;
+            // Which side will he sweep past on? She turns the other way, so the pair opens the gap from
+            // both ends. Nose to nose the predicted miss sits on the centre line and there is no side to
+            // read, so she keeps to her own right — two koi meeting head-on then bear away from each
+            // other instead of mirroring into a standoff. The side comes from the predicted miss vector,
+            // not from where he is now: that stays put through the whole pass, so she commits once
+            // instead of flipping sides as he crosses her bow.
+            const cr=cos*my-sin*mx,go=Math.abs(cr)>need*.12?-Math.sign(cr):1;
+            avoidX-=sin*go*u;avoidY+=cos*go*u;
+            block=Math.max(block,u*.6);evade=Math.max(evade,u);
+          }
+          // Already touching, or near enough that a tail beat would: lean off the body itself. Same
+          // graded idea, close in, and this is the part that keeps working when the prediction has
+          // nothing to say — two koi already inside each other are past predicting.
+          //
+          // Three things about this close-in term are not obvious and all three were bugs first:
+          //
+          // Only the sideways part of the contact normal steers her. The part along her own heading is a
+          // body dead ahead, and feeding a straight-back vector into her heading asks for a 180° turn,
+          // which the turn limiter answers by whipping her into an arc nothing behind her can follow.
+          // That part becomes throttle instead: a follower eases off and lets the koi in front pull away,
+          // which opens the gap without either body being moved.
+          //
+          // When the two bodies are crossing *inside* each other the closest-point solution has no
+          // preferred direction at all — it flips between the two ends of the overlap from one frame to
+          // the next — so the side is taken from where he actually is, which does not flicker. And it is
+          // then remembered for a moment rather than recomputed: nose to tail that reading sits on zero
+          // and flips with every tail beat, and a koi leaning on the live value shivers in place instead
+          // of moving. Once she has committed to a side she holds it long enough to get somewhere.
+          //
+          // A channel barely wider than a koi gets a longer reach in the same term: there is no room to
+          // swing wide, so the earlier she starts the less of the turn has to happen in a gap that isn't
+          // there.
+          if(d<L*1.7){
+            const hit=capsuleHit(f,o,w,h,this.scale),clear=narrow?rSum*3.2+20:rSum*1.7+10;
+            if(hit.d<clear){
+              const k=clamp((clear-hit.d)/clear*1.5,0,1.5)*near;
+              f.yieldHold=Math.max(0,(f.yieldHold||0)-dt);
+              let latc;
+              if(hit.d<rSum*.25){
+                if(!f.yieldHold){f.yieldSide=oy*cos-ox*sin>0?-1:1;f.yieldHold=.6;}
+                latc=f.yieldSide;
+              }else latc=hit.ny*cos-hit.nx*sin;
+              avoidX-=sin*latc*k;avoidY+=cos*latc*k;
+              const radc=hit.nx*cos+hit.ny*sin;
+              if(radc<0)block=Math.max(block,-radc*k*.6);
+              evade=Math.max(evade,Math.min(1,k*.7));
+              contact=Math.max(contact,clamp(hit.pen/rSum,0,1));
+            }
+          }
+        }
+        // The other two rules look further than body clearance does: head for the heading the koi around
+        // her are swimming, and for the spot they average out to. Both are weighted by distance and by
+        // what she can see — one right behind her tail is half hidden by her own body, so it counts for
+        // much less than one ahead.
+        if(flock&&d<L*3.6){
+          const k=(1-d/(L*3.6))*(.35+.65*clamp(.5+.5*(ox*cos+oy*sin)/d,0,1));
+          ax+=Math.cos(o.angle)*k;ay+=Math.sin(o.angle)*k;
+          cx+=ox*k;cy+=oy*k;weight+=k;mates++;
+        }
       }
-      if(companions&&f.flee<=0){
-        const d=Math.hypot(cx,cy),pull=.22*(f.company||0);
-        if(d>L&&pull>0){gx+=cx/d*pull;gy+=cy/d*pull;}
-      }
-      const al=Math.hypot(ax,ay);if(al>0){ax/=al;ay/=al;}
+      if(flock&&weight>0){
+        // Cohesion is toward the average position of the neighbours, not toward the nearest one — that
+        // is the rule. The pull only starts well outside the group: a neighbour cloud is wide, so most
+        // koi in a pond this stocked already sit inside it, and pulling from the edge just compresses
+        // the school — which is what buries bodies into each other. Past one and a half body lengths
+        // she is a straggler and comes back; inside, she is with the group already.
+        cx/=weight;cy/=weight;
+        const gd=Math.hypot(cx,cy);
+        if(gd>L*1.5){const k=clamp((gd-L*1.5)/(L*2),0,1);cx=cx/gd*k;cy=cy/gd*k;}
+        else cx=cy=0;
+      } else cx=cy=0;
+      // Blocked traffic still keeps way on: a koi that stops dead in a channel jams the ones behind
+      // her, so the throttle only trims speed, never halts her.
+      if(block>0&&!food&&f.flee<=0)want=Math.max(want*(1-.45*block),Math.min(want,L*.45));
+      // Two bodies that are already inside each other hold whatever geometry put them there: neither is
+      // being pushed, so if both keep cruising they simply orbit at that offset for as long as the pond
+      // runs. Easing off is what breaks it — one of them falls back, the line between them turns, and
+      // the lean above can then do its work. It is also what a koi does: it stops pressing.
+      if(contact>0&&!food&&f.flee<=0)want=Math.max(want*(1-.4*contact),Math.min(want,L*.4));
       // Look ahead and turn back before the pond edge or a lily-pad cluster.
       const mX=Math.min(w*.1+L*.3,w*.3),mY=Math.min(h*.1+L*.3,h*.3),lx=x+cos*L*1.2,ly=y+sin*L*1.2;let bx=0,by=0;
       if(lx<mX)bx=(mX-lx)/mX;else if(lx>w-mX)bx=(w-mX-lx)/mX;
@@ -546,7 +996,7 @@
         const near=clamp((margin+L*.8-edge.distance)/(L*.8),0,1),risk=clamp((margin+L*.4-ahead.distance)/L,0,2);
         const approaching=food&&f.flee<=0,avoid=approaching?.18:1;
         bx+=(edge.nx*near*2+ahead.nx*risk*2)*avoid;by+=(edge.ny*near*2+ahead.ny*risk*2)*avoid;
-        boundW=Math.max(boundW,approaching?.8:3);
+        boundW=up?Math.min(boundW,1.1):Math.max(boundW,approaching?.8:3);
         // The normal push alone points exactly backwards in a head-on encounter. Pick a
         // consistent tangent, then arc gently inward instead of oscillating on the bank.
         const outward=-(cos*edge.nx+sin*edge.ny),tight=clamp((margin+L*.45-edge.distance)/(L*.45),0,1);
@@ -566,13 +1016,59 @@
           want=Math.max(want*(1-bankUrgency*.25),L*.24);
         }else if(near>.5){turnGain=Math.max(turnGain,6);maxTurn=Math.max(maxTurn,4);want*=approaching?.8:.7;}
       }
-      // A loner keeps a wider berth; a sociable fish tolerates a closer crowd.
-      const sepMul=f.company<0?1.35:f.company>0?.8:1;
-      let desired=Math.atan2(gy+sy*sepW*sepMul+ay*.15+by*boundW,gx+sx*sepW*sepMul+ax*.15+bx*boundW);
+      // How hard she bothers to go round someone: a loner keeps a wider berth, a sociable fish tolerates
+      // a closer crowd, and the shallow upper pools leave less room to swing wide.
+      // How hard she bothers to go round someone: a loner keeps a wider berth, a sociable fish tolerates
+      // a closer crowd, and a pellet within reach is worth leaning over.
+      const sepMul=f.company<0?1.25:f.company>0?.85:1;
+      const avoidK=upperWater?Math.max(sepW,3.2)*Math.max(1,sepMul):sepW*sepMul;
+      const al=Math.hypot(ax,ay);if(al>0){ax/=al;ay/=al;}
+      // Reynolds' three rules, in the weight a koi acts on each: separation is the one she must obey —
+      // she cannot swim through a body — then alignment, then cohesion. The base numbers are large
+      // because they are multiplied by how much this fish cares (f.align / f.cohere, from temperament)
+      // and by the water: heading and spacing hold best in the shallow upper pools, and a route along
+      // the channel, a patrol leg or a pinch point all have to keep winning over the school.
+      const alignW=5*(f.align||0)*(upperWater?1.3:1)*(routed?.85:1)*(up?.8:1);
+      const cohereW=1.2*(f.cohere||0)*(up?.4:1)*(narrow?.35:1);
+      // In a crowd the school picks the direction. A koi with two or three others around her barely acts
+      // on the point she was idly swimming toward — that wander is what made twenty-four fish cross the
+      // pond on twenty-four separate headings while bumping into each other. Her own goal takes over
+      // again the moment she is on her own. Food, a fright and a patrol leg are never weakened this way.
+      const goalW=(up||food||f.flee>0)?1:1-clamp((mates-1)/2,0,1);
+      // Separation outranks heading. With a body right against hers, matching its heading is the one
+      // thing she must not do: the two lock together and swim as a single stuck pair, both pressing
+      // into the other for as long as they keep the same line. Proximity therefore mutes the school —
+      // and so does a lily pad, where following the group would mean crossing the leaves instead of
+      // going round them.
+      const crowdW=this.obstacles?.length&&this.insideObstacle(x,y)?0:1-clamp(Math.hypot(avoidX,avoidY),0,1);
+      let desired=Math.atan2(gy*goalW+avoidY*avoidK+ay*alignW*crowdW+cy*cohereW*crowdW+by*boundW,
+        gx*goalW+avoidX*avoidK+ax*alignW*crowdW+cx*cohereW*crowdW+bx*boundW);
+      // A duck out of the way is quicker than an amble to a waypoint, but it stays a swimming turn: only
+      // how eagerly she answers grows, never how fast she is allowed to swing, so the pond keeps its wide
+      // arcs instead of gaining twenty-four spinning tops.
+      // A duck out of the way is quicker than an amble to a waypoint — but only in eagerness, never in
+      // the rate she is allowed to swing. Raising the cap here was tried and made every measurement
+      // worse: a koi that can snap round overshoots the gap, and near a bank the tangent then carries
+      // her into the next turn. The wide arc is also simply what a koi looks like.
+      if(evade>0)turnGain=Math.max(turnGain,2+3*evade);
       if(bank)desired=wrap(desired+wrap(bankAngle-desired)*bankUrgency);
-      const response=f.flee>0?14:4+bankUrgency*10;
+      // A koi barely moving cannot change heading quickly without pirouetting. Ease the turn
+      // response in with speed so a stall produces a wide arc instead of a flick on the spot.
+      const response=f.flee>0?14:3+bankUrgency*4+clamp(f.v/L,0,1)*5+3*evade;
+      // After breaking a spin, keep the next turn gentle long enough to leave the corner.
+      f.spinCooldown=Math.max(0,(f.spinCooldown||0)-dt);
+      if(f.spinCooldown>0)maxTurn=Math.min(maxTurn,.9);
       f.turn+=(clamp(wrap(desired-f.angle)*turnGain,-maxTurn,maxTurn)-f.turn)*(1-Math.exp(-dt*response));
       f.angle=wrap(f.angle+f.turn*dt);
+      // Break a turn that has gone full circle while she stayed put. The bank tangent can flip in a
+      // concave corner; rather than let her spin there, damp the rate and hand her a fresh goal.
+      const swept=Math.abs(wrap(f.angle-(f.lastAngle??f.angle)));
+      f.lastAngle=f.angle;
+      f.turnSweep=Math.max(0,(f.turnSweep||0)+swept-dt*.8);
+      if(f.turnSweep>3+evade&&f.flee<=0&&!food){
+        f.turn*=.2;f.turnSweep=0;f.bankHold=0;f.bankSide=0;f.spinCooldown=1.5;
+        f.goal=null;f.navPath=null;f.foodNav=null;f.patrolLeg=null;
+      }
       // Thrust follows how much speed is still missing, so the tailbeat swells and fades with the effort
       // instead of snapping between "beating" and "gliding".
       const need=clamp((want-f.v)/(want*.55+1e-3),0,1);
@@ -585,9 +1081,19 @@
       // Strokes per second follow the distance covered, not just the effort: a koi ambling at a third of a
       // body length per second beats about once, and one sprinting beats three or four times. Tying the rate
       // to thrust alone made the tail churn while the body barely moved.
-      f.phase=(f.phase+dt*TAU*(.35+f.thrust*.5+bl*2.2+Math.abs(f.turn)*.45))%(TAU*1000);
-      // The tail sweeps wider through a turn, and the amplitude settles a little quicker than before.
-      f.amp+=((.14+.86*f.thrust*Math.min(1,.5+bl*.6)+Math.min(.4,Math.abs(f.turn)*.25))-f.amp)*Math.min(1,dt*4);
+      // The terms above (turn, speed, thrust) flicker frame to frame when a crowd keeps nudging her heading,
+      // so the target rate is low-passed: the beat frequency has to change smoothly or the tail visibly stutters.
+      const rateGoal=.35+f.thrust*.5+bl*2.2+Math.abs(f.turn)*.45+flow*2.4;
+      const prevRate=Number.isFinite(f.phaseRate)?f.phaseRate:rateGoal;
+      f.phaseRate=prevRate+(rateGoal-prevRate)*Math.min(1,dt*3.5);
+      f.phase=(f.phase+dt*TAU*f.phaseRate)%(TAU*1000);
+      // A swimming koi keeps a travelling body wave even when she has already reached her cruise
+      // speed: thrust drops to almost nothing in steady gliding, and tying the beat to thrust alone
+      // left her as straight as a stick between strokes. Speed is the reliable signal here.
+      const beating=clamp(bl/.5,0,1);
+      const ampGoal=clamp(.12+.5*beating+.38*f.thrust*Math.min(1,.5+bl*.6)+Math.min(.4,Math.abs(f.turn)*.25)+flow*.25,0,1.15);
+      f.amp+=(ampGoal-f.amp)*Math.min(1,dt*4);
+      f.leap+=((flow-f.leap)*Math.min(1,dt*3));
       x+=Math.cos(f.angle)*f.v*dt;y+=Math.sin(f.angle)*f.v*dt;
       if(this.habitat&&!this.isWater(x,y,this.fishMargin(f))){
         const oldX=f.x*w,oldY=f.y*h,edge=this.habitat.sample(oldX,oldY,this.edgeSample),margin=this.fishMargin(f);
@@ -606,20 +1112,52 @@
         }
         // Time-scaled drag, not a per-frame 55% penalty. Steering remains entirely
         // in f.turn so the spine and pectoral fins agree with the head's actual motion.
-        f.v*=Math.exp(-dt*.8);f.goal=null;f.rest=0;
+        f.v*=Math.exp(-dt*.8);f.goal=null;f.navPath=null;f.rest=0;
         // Blocked by the bank while chasing a pellet: let it go for a moment instead of pressing
         // into the edge again on the very next frame, which read as a stutter.
-        if(food)f.foodCooldown=.5+this.random()*.4;
+        if(food)f.foodCooldown=(f.foodNav&&!f.foodNav.direct)?.18+this.random()*.15:.5+this.random()*.4;
       }
       f.x=this.habitat?x/w:clamp(x/w,.03,.97);f.y=this.habitat?y/h:clamp(y/h,.035,.965);
+      // A koi pinned against a rock barely moves even though the steering keeps asking her to go.
+      // Count those frames; after a moment, drop the patrol drive, pick a fresh goal in open water
+      // and give her a short push back off the bank so she never sits in one place indefinitely.
+      const moved=Math.hypot(x-fromX,y-fromY);
+      if(this.habitat&&f.rest<=0&&f.idle<.5&&moved<L*dt*.12)f.stall=(f.stall||0)+dt;else f.stall=0;
+      if(f.stall>1.5){
+        f.stall=0;f.patrol=0;f.patrolLeg=null;f.patrolCooldown=8+random()*8;
+        f.goal=null;f.navPath=null;f.foodNav=null;f.goalTime=0;f.rest=0;f.idle=0;f.bankHold=0;
+        const e=this.habitat.sample(x,y,this.edgeSample);
+        f.flee=1.1+random()*.5;
+        if(narrow&&Number.isFinite(e.nx)){
+          // In a channel, backing off along the bank normal just sends her into the opposite wall.
+          // Keep the tangent closest to her heading so she carries on through the narrow stretch.
+          let tx=-e.ny,ty=e.nx;
+          if(cos*tx+sin*ty<0){tx=-tx;ty=-ty;}
+          f.fleeAngle=Math.atan2(ty+e.ny*.35,tx+e.nx*.35)+(random()-.5)*.35;
+        }else f.fleeAngle=Math.atan2(-e.ny,-e.nx)+(random()-.5)*1.2;
+        f.v=Math.max(f.v,narrow?L*.6:L*.45);f.spine=null;
+      }
       f.depth+=(f.depthGoal-f.depth)*Math.min(1,dt*(food?1.2:.35));
       updateSpine(f,s,w,h);
-      // A very tight turn can swing the following tail out farther than the head.
-      // Keep the full posed strip (including fins and tail beat) in the water.
-      if(this.habitat){
-        const pose=fishPose(f,s,this.poseScratch),padding=BODY.half*s+5;
-        for(let i=0;i<pose.length;i+=4)if(!this.isWater(pose[i],pose[i+1],padding)){
-          f.spine=null;updateSpine(f,s,w,h);break;
+      // A very tight turn can swing the following tail out farther than the head. Where the map
+      // leaves room for a whole body between shoreline and swim line, ease her toward open water
+      // instead of rebuilding a straight spine. Rebuilding erased the trailing curve on that one
+      // frame, and where the map deliberately lets koi hug the bank (a channel barely wider than a
+      // fish) the guard fired on most frames — a once-per-frame spine reset reads as a stuttering
+      // tailbeat, and it never fixed the real culprit there, a nose pointing at the shoreline.
+      if(this.habitat&&!food&&this.fishMargin(f)>=BODY.nose*s){
+        const pose=fishPose(f,s,this.poseScratch),padding=Math.min(BODY.half*s+5,this.fishMargin(f));
+        let need=0,nx=0,ny=0;
+        for(let i=0;i<pose.length;i+=4){
+          if(this.isWater(pose[i],pose[i+1],padding))continue;
+          const edge=this.habitat.sample(pose[i],pose[i+1],this.edgeSample),depth=padding-edge.distance;
+          if(depth>need&&Number.isFinite(edge.nx)){need=depth;nx=edge.nx;ny=edge.ny;}
+        }
+        if(need>0){
+          // A bounded, continuous nudge: the spine trail follows over the next frames, so the
+          // body slides off the bank instead of snapping into a new shape.
+          const step=Math.min(need*.5,s*1.2+.5),tx=x+nx*step,ty=y+ny*step;
+          if(this.isWater(tx,ty,this.fishMargin(f))){x=tx;y=ty;f.x=x/w;f.y=y/h;updateSpine(f,s,w,h);}
         }
       }
     }
@@ -636,8 +1174,12 @@
     for(const season of Object.keys(SEASONS)) {
       const map=maps[season];
       if(!map||map.width!==DESIGN_SPACE.width||map.height!==DESIGN_SPACE.height) throw Error(`invalid ${season} pond design space`);
-      if(!Array.isArray(map.water)||map.water.length<8) throw Error(`invalid ${season} shoreline`);
-      for(const polygon of [map.water,...map.rocks]) {
+      // A pond is one shoreline, or several pools split by stone (`waters`).
+      const waters=map.waters||[map.water];
+      if(!Array.isArray(waters)||!waters.length) throw Error(`invalid ${season} shoreline`);
+      // occluders 也一起查：导出时多打一个逗号会生成稀疏数组，元素变 undefined，
+      // 载入阶段看不出来，直到 scene.koi 里读 undefined.length 才炸。
+      for(const polygon of [...waters,...map.rocks,...(map.occluders||[])]) {
         if(!Array.isArray(polygon)||polygon.length<3) throw Error(`invalid ${season} boundary polygon`);
         for(const point of polygon) if(!Array.isArray(point)||point.length!==2||point.some(v=>!Number.isFinite(v)||v<0||v>1)) throw Error(`invalid ${season} boundary coordinate`);
       }
@@ -649,7 +1191,7 @@
   // fish is clamped to, so a fish made in the panel never comes back a different size.
   // Sprite width is BODY.width = 96, so size 1 is 96px long at pond scale 1: the max is the 96px upper bound.
   const KOI_SIZE = { min: .45, max: 1, initial: 1 };
-  const api={PALETTES,KOI_SIZE,TEMPERS,TEMPER_TRAITS,koiAge,fishPalette,BODY,POND_MAP,POND_MAPS,SEASONS,MAP_GUIDE,DESIGN_SPACE,validatePondMaps,PondHabitat,randomSeed,weatherFromCode,seasonFromMonth,clamp,wrap,createFish,updateSpine,fishPose,PondSimulation,sanitizeSave};
+  const api={PALETTES,KOI_SIZE,TEMPERS,TEMPER_TRAITS,koiAge,fishPalette,BODY,POND_MAP,POND_MAPS,SEASONS,MAP_GUIDE,DESIGN_SPACE,surfaceView,creatureView,validatePondMaps,PondHabitat,randomSeed,weatherFromCode,seasonFromMonth,clamp,wrap,createFish,updateSpine,fishPose,capsuleHit,PondSimulation,sanitizeSave};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   else root.PondCore=api;
 })(typeof window!=='undefined'?window:globalThis);
