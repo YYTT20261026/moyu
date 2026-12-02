@@ -95,8 +95,8 @@ body.panel-scrim #panel{position:fixed;inset:0;margin:auto;z-index:31;height:fit
 }
 .weather-card {
   position:absolute;
-  right:var(--corner-right);
-  top:var(--corner-top);
+  right:var(--card-right,var(--corner-right));
+  top:var(--card-top,var(--corner-top));
   width:var(--card-w);
   /* Measured from the open face by app.js: a box cannot animate to "auto". */
   height:var(--card-h,300px);
@@ -109,6 +109,9 @@ body.panel-scrim #panel{position:fixed;inset:0;margin:auto;z-index:31;height:fit
   backdrop-filter:blur(10px);
   -webkit-backdrop-filter:blur(10px);
   transform-origin:100% 0;
+  /* The whole card is a drag handle; buttons keep their own pointer. */
+  cursor:grab;
+  touch-action:none;
   /* Both faces are clipped by the box while it changes shape, so nothing spills at the corners. */
   overflow:hidden;
   transition:
@@ -119,6 +122,9 @@ body.panel-scrim #panel{position:fixed;inset:0;margin:auto;z-index:31;height:fit
     box-shadow .46s var(--ease-grow),
     backdrop-filter 0s linear;
 }
+.weather-card.dragging {cursor:grabbing;transition:none!important}
+.weather-card button {cursor:pointer}
+.weather-card.dragging button {pointer-events:none}
 /* The open face: the card exactly as it was, padding and all, laid out at the full width so the
    words do not re-wrap while the box narrows. */
 .card-body {
@@ -275,8 +281,8 @@ body.panel-scrim #panel{position:fixed;inset:0;margin:auto;z-index:31;height:fit
 .weather-card.auto-fold .card-pill {animation:pill-arrive .5s var(--ease-grow) both}
 .card-tip {
   position:absolute;
-  top:calc(var(--corner-top) + var(--pill-h) + 10px);
-  right:var(--corner-right);
+  top:calc(var(--card-top,var(--corner-top)) + var(--pill-h) + 10px);
+  right:var(--card-right,var(--corner-right));
   padding:6px 11px;
   border-radius:9px;
   background:#f5f3e6e6;
@@ -309,6 +315,9 @@ body.panel-scrim #panel{position:fixed;inset:0;margin:auto;z-index:31;height:fit
    and, on a phone, sit on the capsule's top edge. It fades rather than vanishes so the fold reads as
    one movement. */
 body.card-folded .pond-meta {opacity:0;transform:translateY(-6px);pointer-events:none}
+/* Wallpaper mode can hide the card entirely: the menu-bar item is the only way back, so the
+   capsule, its tooltip and the fish-count line all step out of the desktop together. */
+body.card-hidden .weather-card,body.card-hidden .card-tip,body.card-hidden .pond-meta {display:none}
 
 @media(max-width:1000px) {
   #pond {--corner-top:calc(24px + var(--safe-top,0px));--corner-right:calc(24px + var(--safe-right,0px))}
@@ -358,3 +367,5 @@ body:not(.panel-only) .panel-actions > :not(.close-panel) {display:none}
 .weather-retry-row {display:flex; justify-content:flex-end; margin-top:8px}
 .weather-retry-row #weather-retry {font-size:10px; color:#66785f; padding:4px 7px; border-radius:6px; letter-spacing:.3px}
 .weather-retry-row #weather-retry:hover {color:#3f5640; background:#e7ebde}
+
+.dragon-video{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;z-index:-1}

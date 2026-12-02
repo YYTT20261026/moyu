@@ -51,15 +51,22 @@ test('底图像素回读被宿主拒绝时保留岸线遮罩，不中断换季',
 for(const season of ['spring','summer','autumn','winter'])test(`${season}：水层只使用共用岸线和石头多边形，不叠加石头椭圆`,()=>{
   for(const [w,h] of [[2560,1440],[7680,4320]]){
     const fills=[],ellipses=[];let points=[];
+    // 荷叶、花苞的椭圆填色排在多边形之后，这里按「画椭圆了没有」把两类 fill 分开。
     const ctx={beginPath(){points=[];},moveTo(x,y){points.push([x,y]);},lineTo(x,y){points.push([x,y]);},closePath(){},fillRect(){},
-      fill(){fills.push({op:this.globalCompositeOperation,points:points.map(p=>[...p])});},ellipse(...args){ellipses.push(args);}};
+      fill(){fills.push({op:this.globalCompositeOperation,style:this.fillStyle,ellipse:ellipses.length,points:points.map(p=>[...p])});},ellipse(...args){ellipses.push(args);}};
     const context={window:{PondCore:core,PondArt:{}},document:{createElement(){return {width:1,height:1,getContext(){return ctx;}};}}};
     vm.runInNewContext(fs.readFileSync(require.resolve('../scene.js'),'utf8'),context);
     const mask=context.window.PondScene.floatMask(w,h,season),map=core.POND_MAPS[season];
-    assert.equal(fills[0].op,'destination-out','沿真实水线挖出水层');
-    for(const [index,poly]of [map.water,...map.rocks].entries()){
-      assert.equal(fills[index].points.length,poly.length);
-      fills[index].points.forEach(([x,y],i)=>{
+    // 遮罩打在一整块不透明红底上：先铺红（干岸），再把水填黑，最后补石头和遮挡。
+    // 不再用 destination-out 抠图（那样糊不出柔边），所以这里查的是「谁先谁后、点落哪儿」。
+    assert.ok(!fills.some(f=>f.op==='destination-out'),'不再抠图，改在不透明红底上填黑水');
+    const polygons=fills.filter(f=>!f.ellipse),polys=[map.water,...map.rocks,...(map.occluders||[])];
+    assert.equal(polygons.length,polys.length,'只画岸线、石头和遮挡，不叠加别的边界');
+    assert.equal(polygons[0].style,'rgb(0,0,0)','水是黑的（red 通道 0）');
+    for(const [index,poly]of polys.entries()){
+      if(index)assert.equal(polygons[index].style,'rgb(255,0,0)','石头/遮挡是红的（red 通道 255）');
+      assert.equal(polygons[index].points.length,poly.length);
+      polygons[index].points.forEach(([x,y],i)=>{
         assert.ok(Math.abs(x/mask.width-poly[i][0])<1e-12);
         assert.ok(Math.abs(y/mask.height-poly[i][1])<1e-12);
       });

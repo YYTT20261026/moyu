@@ -43,6 +43,7 @@ function setup(kind = 'webgl2', faults = {}) {
       if (name === 'isContextLost') return !!faults.lost;
       if (name === 'getUniformLocation') return args[1];
       if (name === 'uniform4fv') uniformUploads.push({ name: args[0], ref: args[1], values: Array.from(args[1]) });
+      if (name === 'uniform1fv') uniformUploads.push({ name: args[0], ref: args[1], values: Array.from(args[1]) });
       if (name === 'bufferData') bufferUploads.push({ target: args[0], values: Array.from(args[1]) });
     };
   }});
@@ -227,7 +228,7 @@ test('2D 与 WebGL 暴露一致接口，2D dispose 清空未渲染队列并停�
   glRenderer.dispose(); assertReleased(glMock);
 });
 
-test('波纹复用同一 Float32Array，超过 24 个扰动保持批次、顺序和原有公式', () => {
+test('波纹复用同一 Float32Array，超过 24 个扰动保持批次、顺序，并按水面透视写入半径与压扁', () => {
   const mock = setup(), renderer = mock.create(); renderer.resize(1280, 720, 1, 'high');
   const drops = Array.from({ length: 25 }, (_, i) => [100 + i, 200 + i, i === 0 ? 1 : 10 + i, .1 + i * .01]);
   for (const d of drops) renderer.drop(...d);
@@ -236,13 +237,20 @@ test('波纹复用同一 Float32Array，超过 24 个扰动保持批次、顺序
   assert.equal(uploads.length, 2); assert.equal(uploads[0].ref, uploads[1].ref);
   assert.deepEqual(mock.calls.filter(c => c[0] === 'uniform1i' && c[1] === 'uCount').map(c => c[2]), [24, 1]);
   const minR = 2.6 * 720 / Math.ceil(720 / 3);
+  const squashUploads = mock.uniformUploads.filter(u => u.name === 'uSquash');
+  // A drop low on the screen (close to the eye) is drawn wider and rounder than one up the pond.
+  assert.ok(core.surfaceView(660 / 720).k > core.surfaceView(120 / 720).k);
+  assert.ok(core.surfaceView(660 / 720).squash > core.surfaceView(120 / 720).squash);
   for (let batch = 0; batch < 2; batch++) {
-    const expected = new Float32Array(96);
+    const expected = new Float32Array(96), squash = new Float32Array(24).fill(1);
     drops.slice(batch * 24, batch * 24 + 24).forEach((d, i) => {
-      const r = Math.max(d[2], minR);
-      expected.set([d[0] / 1280, 1 - d[1] / 720, r / 720, d[3] * Math.min(1, d[2] / r + .25)], i * 4);
+      const view = core.surfaceView(d[1] / 720), sized = d[2] * view.k, r = Math.max(sized, minR);
+      expected.set([d[0] / 1280, 1 - d[1] / 720, r / 720, d[3] * Math.min(1, sized / r + .25)], i * 4);
+      squash[i] = view.squash;
     });
     assert.deepEqual(uploads[batch].values, Array.from(expected));
+    assert.equal(squashUploads[batch].values.length, 24);
+    squash.forEach((v, i) => assert.ok(Math.abs(squashUploads[batch].values[i] - v) < 1e-6, `第 ${i} 个扰动的压扁比例`));
   }
   renderer.drop(1, 2, 10, .2); renderer.render(1, 1 / 60, env);
   assert.equal(mock.uniformUploads.filter(u => u.name === 'uDrops').at(-1).ref, uploads[0].ref, '跨帧仍复用');

@@ -32,11 +32,16 @@ const icon=n=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]||
 function icons(root=document){root.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));}
 icons();
 let saved=null;try{saved=sanitizeSave(JSON.parse(localStorage.getItem('bichi-pond-v1')??localStorage.getItem('xitan-pond-v1')??localStorage.getItem('bitan-pond-v1')));}catch{}
-const defaults={season:'spring',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,names:false,chat:false,quality:'high',displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false};
+const defaults={season:'spring',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,angler:true,names:false,chat:false,quality:'high',displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false,cardHidden:false,cardPos:null};
 const settings={...defaults};
 // Copy valid values from a stored settings object (this page's save, or one written by another window).
-function readSettings(src){for(const key of ['turtles','crabs','butterflies','names','chat','autoWeather','night','feedMode','sfx','water','weatherSound','soundOn'])if(typeof src[key]==='boolean')settings[key]=src[key];
+function readSettings(src){for(const key of ['turtles','crabs','butterflies','angler','names','chat','autoWeather','night','feedMode','sfx','water','weatherSound','soundOn'])if(typeof src[key]==='boolean')settings[key]=src[key];
   if(typeof src.cardCollapsed==='boolean')settings.cardCollapsed=src.cardCollapsed;
+  if(typeof src.cardHidden==='boolean')settings.cardHidden=src.cardHidden;
+  // Card position is a right/top offset in CSS px, kept in the shared save so every pane agrees.
+  const cp=src.cardPos;
+  if(cp&&Number.isFinite(cp.right)&&Number.isFinite(cp.top))settings.cardPos={right:clamp(cp.right,0,6000),top:clamp(cp.top,0,6000)};
+  else if(cp===null)settings.cardPos=null;
   if(PondAudio.MUSIC.includes(src.music))settings.music=src.music;if(PondAudio.WATERS.includes(src.waterType))settings.waterType=src.waterType;for(const key of ['volume','waterVol','weatherVol','musicVol','rainAmount','snowAmount'])if(Number.isFinite(src[key]))settings[key]=clamp(src[key],0,1);
   if(['sunny','cloudy','rain','snow'].includes(src.weather))settings.weather=src.weather;
   if(has(SEASONS,src.season))settings.season=src.season;
@@ -79,9 +84,19 @@ function dayKey(){return new Date().toLocaleDateString('en-CA');}
 let daily=saved?.daily?.date===dayKey()?{date:dayKey(),count:clamp(Number(saved.daily.count)||0,0,999999)}:{date:dayKey(),count:0};
 // Resolve the page role before allocating artwork, audio or canvases.
 const pageMode=new URLSearchParams(location.search).get('mode');
+// Debug: outline the Dragon Gate occluders in red (see scene.draw) when ?debugocc=1 is present.
+if (new URLSearchParams(location.search).has('debugocc')) window.__debugOcc = true;
+// Open straight into a named season (?season=dragon) instead of clicking through the weather panel.
+// Handy for screenshots and for linking someone to one scene; the save file still wins on a normal load.
+{ const forced = new URLSearchParams(location.search).get('season');
+  if (forced && has(SEASONS, forced)) settings.season = forced; }
 const wallpaperMode=pageMode==='wallpaper';
 const cornerMode=pageMode==='corner';
 const panelMode=pageMode==='panel';
+// The desktop wallpaper has a menu-bar switch to bring the card back, so it opens as just the
+// clock pill. A browser page has no such menu and must keep its card visible or the controls
+// look missing. This is a one-time default: whatever the user picks afterwards is remembered.
+if(wallpaperMode&&saved?.settings?.cardMigrated!==1){settings.cardCollapsed=true;settings.cardMigrated=1;}
 const desktopHost=!!window.chrome?.webview||!!window.webkit?.messageHandlers?.pond;
 const lightBackdrops=wallpaperMode||cornerMode||matchMedia('(pointer: coarse)').matches;
 // Only the desktop corner page gets a CPU cache budget; Android's existing policy is unchanged.
@@ -215,6 +230,23 @@ function syncLabelCanvas(active=!panelMode&&(settings.names||!!scene?.chats?.len
   if(!active)labels.dataset.on='';
   return active;
 }
+// The Dragon Gate scene feeds a looping clip into the renderer as the pond bed, so the water,
+// lighting and swimming koi keep working on top of live footage. Other seasons use their still beds.
+let dragonVideo = null;
+function layoutDragonFalls() {
+  if (!dragonVideo) dragonVideo = document.querySelector('#dragon-video');
+  if (!dragonVideo) return;
+  const on = settings.season === 'dragon';
+  if (!dragonVideo.play || !dragonVideo.pause) return; // headless test stubs
+  if (on) {
+    const p = dragonVideo.play();
+    if (p && p.catch) p.catch(() => {});
+    if (renderer && renderer.setVideoBed) renderer.setVideoBed(dragonVideo);
+  } else {
+    dragonVideo.pause();
+    if (renderer && renderer.setVideoBed) renderer.setVideoBed(null);
+  }
+}
 function resize(){
   width=innerWidth;height=innerHeight;dpr=settings.quality==='eco'?1:Math.max(1,Math.min(devicePixelRatio||1,3)*perf.scales[perf.level]);
   simulation.width=width;simulation.height=height;simulation.scale=clamp(Math.min(width,height)/720,.66,1.25);
@@ -225,6 +257,7 @@ function resize(){
     const key=`${width}:${height}:${settings.displayMode}`;
     if(layoutKey!==key||layoutRenderer!==renderer){layoutKey=key;layoutRenderer=renderer;syncBackdrop();scene.layout(width,height);}
   }
+  layoutDragonFalls();
 }
 function requestResize(){if(resizeHandle)return;resizeHandle=requestAnimationFrame(()=>{resizeHandle=0;resize();});}
 addEventListener('resize',requestResize);resize();
@@ -456,7 +489,7 @@ async function syncSeason(){
     if(renderer){
       try{renderer.setBackground(image,backgroundMask(season,image),lightBackdrops);}
       catch(error){recoverRenderer(error);}
-      if(renderer){syncBackdrop();scene.setSeason(season);scene.layout(width,height);syncShelters();}
+      if(renderer){syncBackdrop();scene.setSeason(season);scene.layout(width,height);syncShelters();layoutDragonFalls();}
     }else createPond();
     trimBackgroundCache();
     if(activePanel==='weather')updateSeasonOptions();
@@ -526,9 +559,14 @@ function feedAt(x,y){
   if(!simulation.isWater(x,y,4))return;
   // Moonlit water scatters the reflection into glints from the same spot the ripple starts.
   scene.glimmer(x,y);
-  // A tap that lands on a koi frightens her instead of becoming food there.
-  if(fishAt(x,y)){scene.startle(x,y);scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);if(sound.active)sound.tap();return;}
-  scene.startle(x,y);if(!feedMode){scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);sound.tap();return;}const before=simulation.food.length;if(simulation.feed(x,y)){scene.drop(x,y,7*scene.scale,.5);for(const p of simulation.food.slice(before))scene.drop(p.x,p.y,3*scene.scale,.22);if(daily.date!==dayKey())daily={date:dayKey(),count:0};daily.count++;updateMeta();scheduleSave();if(sound.active)sound.plop();}else{scene.drop(x,y,10*scene.scale,.55);toast('鱼食还没吃完，让小鱼慢慢享用吧');}}
+  // Feeding wins over the fright. The shoal gathers exactly where the last pellets went, so the second
+  // tap of a feeding session lands on the koi themselves — and scaring them there is the whole crowd
+  // bursting outward just as it had settled. A tap on a koi only frightens her in watching mode, where
+  // a tap means "poke the fish" and there is no food to give.
+  if(fishAt(x,y)&&!feedMode){scene.startle(x,y);scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);if(sound.active)sound.tap();return;}
+  scene.startle(x,y);
+  if(!feedMode){scene.drop(x,y,9*scene.scale,.9);simulation.scare(x,y,170*scene.scale);sound.tap();return;}
+  const before=simulation.food.length;if(simulation.feed(x,y)){scene.drop(x,y,7*scene.scale,.5);for(const p of simulation.food.slice(before))scene.drop(p.x,p.y,3*scene.scale,.22);if(daily.date!==dayKey())daily={date:dayKey(),count:0};daily.count++;updateMeta();scheduleSave();if(sound.active)sound.plop();}else{scene.drop(x,y,10*scene.scale,.55);toast('鱼食还没吃完，让小鱼慢慢享用吧');}}
 // On a moonlit night the hint points at the reflection: a tap there sets a lantern adrift instead.
 // The moon is only up between sunset and sunrise, so the hint waits for it to rise rather than
 // pointing at empty water on a 月下观鱼 opened by hand in the afternoon.
@@ -580,7 +618,7 @@ function measureCard(){
 // only on screen: it never overwrites the remembered choice, so the button brings back the size the
 // person picked. An open panel counts as use, not idleness.
 const CARD_IDLE=30000;
-let cardIdleTimer=0,cardFolded=false,tipTimer=0,arriveTimer=0;
+let cardIdleTimer=0,cardFolded=false,cardHidden=false,tipTimer=0,arriveTimer=0;
 function armCardIdle(){
   clearTimeout(cardIdleTimer);cardIdleTimer=0;
   if(cardFolded||zen||activePanel||panelMode||document.hidden)return;
@@ -625,6 +663,15 @@ function setCardCollapsed(value,remember=true,auto=false){
   if(changed)measureCard();
   armCardIdle();
 }
+// The menu-bar switch hides the card wholesale in wallpaper mode — even the folded capsule is
+// gone, so the desktop is just the pond. Showing it comes back as the full card, not the pill.
+function setCardHidden(value,remember=true){
+  const hidden=!!value;cardHidden=hidden;
+  if(remember)settings.cardHidden=hidden;
+  document.body.classList.toggle('card-hidden',hidden);
+  if(hidden){hideCardTip();clearTimeout(cardIdleTimer);cardIdleTimer=0;}
+  else {setCardCollapsed(false,false);measureCard();}
+}
 $('#card-toggle').addEventListener('click',()=>{setCardCollapsed(!cardFolded);persist();});
 // Opening is the same move from either door: the chevron, or the clock, which has no panel of its own.
 $('#pill-expand').addEventListener('click',()=>{setCardCollapsed(false);persist();});
@@ -632,8 +679,69 @@ $('#pill-clock').addEventListener('click',()=>{setCardCollapsed(false);persist()
 // The card is as tall as its content, and the content can change: a longer hint, a city name.
 if('ResizeObserver' in window&&cardBody)new ResizeObserver(measureCard).observe(cardBody);
 addEventListener('resize',measureCard,{passive:true});
-setCardCollapsed(settings.cardCollapsed);
+// A wallpaper with a menu-bar toggle starts clean: no card, no capsule. The browser page has no
+// such menu, so it always opens with the card in view.
+if(wallpaperMode){
+  // Default to a clean wallpaper; only a user who explicitly chose "show" keeps the card.
+  const chosen=saved?.settings&&typeof saved.settings.cardHidden==='boolean'?saved.settings.cardHidden:false;
+  setCardCollapsed(true,false);setCardHidden(!chosen,false);
+}else setCardCollapsed(settings.cardCollapsed);
 if(document.fonts?.ready)document.fonts.ready.then(measureCard).catch(()=>{});
+// The corner card can be dragged anywhere on the pond. Its top-right corner is kept as a right/top
+// offset so the fold still opens down and to the left, and the position rides along in the shared save.
+const pondRoot=$('#pond');
+function applyCardPos(){
+  if(!card||!pondRoot)return;
+  const p=settings.cardPos;
+  if(!p){pondRoot.style.removeProperty?.('--card-right');pondRoot.style.removeProperty?.('--card-top');return;}
+  const w=Math.max(card.offsetWidth||280,Number.parseFloat(getComputedStyle(pondRoot).getPropertyValue('--card-w'))||280);
+  const h=Math.max(card.offsetHeight||320,180);
+  pondRoot.style.setProperty('--card-right',`${Math.round(clamp(p.right,0,Math.max(0,innerWidth-w-4)))}px`);
+  pondRoot.style.setProperty('--card-top',`${Math.round(clamp(p.top,0,Math.max(0,innerHeight-h-4)))}px`);
+}
+function tellHostDrag(active){try{window.webkit?.messageHandlers?.pondUI?.postMessage(JSON.stringify({drag:!!active}));}catch{}}
+let cardDrag=null,cardDragClick=false;
+card?.addEventListener('pointerdown',e=>{
+  if(e.button!==0||panelMode||zen||document.querySelector('dialog[open]'))return;
+  const b=card.getBoundingClientRect();
+  cardDrag={id:e.pointerId,x:e.clientX,y:e.clientY,right:innerWidth-b.right,top:b.top,moved:false};
+  // Do not capture here: capturing on pointerdown retargets the ensuing click to the card, so the
+  // card's buttons would stop working. Capture only once a real drag starts (see pointermove).
+});
+card?.addEventListener('pointermove',e=>{
+  if(!cardDrag||e.pointerId!==cardDrag.id)return;
+  const dx=e.clientX-cardDrag.x,dy=e.clientY-cardDrag.y;
+  if(!cardDrag.moved&&Math.hypot(dx,dy)<7)return;
+  if(!cardDrag.moved){cardDrag.moved=true;card.classList.add('dragging');tellHostDrag(true);try{card.setPointerCapture(e.pointerId);}catch{}}
+  const w=Math.max(card.offsetWidth||280,Number.parseFloat(getComputedStyle(pondRoot).getPropertyValue('--card-w'))||280);
+  const h=Math.max(card.offsetHeight||320,180);
+  pondRoot.style.setProperty('--card-right',`${Math.round(clamp(cardDrag.right-dx,0,Math.max(0,innerWidth-w-4)))}px`);
+  pondRoot.style.setProperty('--card-top',`${Math.round(clamp(cardDrag.top+dy,0,Math.max(0,innerHeight-h-4)))}px`);
+  cardAwake();
+});
+function endCardDrag(e){
+  if(!cardDrag||(e&&e.pointerId!==cardDrag.id))return;
+  const moved=cardDrag.moved;cardDrag=null;
+  card.classList.remove('dragging');
+  if(moved){
+    // A drag must not also fire the button under the press.
+    cardDragClick=true;
+    const b=card.getBoundingClientRect();
+    settings.cardPos={right:Math.round(innerWidth-b.right),top:Math.round(b.top)};
+    persist();measureCard();
+    setTimeout(()=>{cardDragClick=false;},60);
+  }
+  tellHostDrag(false);
+}
+card?.addEventListener('pointerup',endCardDrag);
+card?.addEventListener('pointercancel',endCardDrag);
+card?.addEventListener('click',e=>{if(cardDragClick){e.stopPropagation();e.preventDefault();}},true);
+card?.addEventListener('dblclick',e=>{
+  if(e.target.closest('button'))return;
+  settings.cardPos=null;applyCardPos();persist();toast('卡片已回到右上角');
+});
+addEventListener('resize',()=>{applyCardPos();measureCard();},{passive:true});
+applyCardPos();
 $('#feed-button')?.addEventListener('click',()=>{setFeedMode(!feedMode);persist();toast(feedMode?'投喂已开启，轻点水面试试':'观鱼模式 · 轻点水面，鱼儿会受惊游开');});
 // The folded card carries the same reading as the open one, in the shortest form that still reads:
 // the temperature when a city is followed, the word for the weather when it is not.
@@ -1023,7 +1131,7 @@ addEventListener('online',()=>weatherWake(0));
 addEventListener('focus',()=>weatherWake(WEATHER_FRESH));
 addEventListener('pageshow',event=>{if(event.persisted)weatherWake(WEATHER_FRESH);});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)weatherWake(WEATHER_FRESH);});
-function renderSettings(){$('#panel-content').innerHTML=`<p class="description">把这方小天地，调成你喜欢的模样。</p><div class="setting-row"><div>游动速度<small>慢一点，也是一种生活</small></div><input id="swim-speed" type="range" aria-label="游动速度" min="0.3" max="2" step="0.1" value="${settings.speed}"/></div>${[['turtles','小乌龟','两位慢悠悠的池塘住客'],['crabs','小螃蟹','在池边石头上横着走，一有动静就钻进水里'],['butterflies','蝴蝶与蜻蜓','春夏秋随季节出现，冬季隐藏；夏夜萤火点点'],['names','显示锦鲤名字','在水面认出你的每一位朋友'],['chat','好友对话','两尾常在一处的鱼靠近时，会小声聊上一句']].map(([k,n,d])=>`<div class="setting-row"><div>${n}<small>${d}</small></div><input data-setting="${k}" type="checkbox" aria-label="${n}" ${settings[k]?'checked':''}/></div>`).join('')}<div class="setting-row"><div>画面品质<small>节能模式限制至 30 帧</small></div><select id="quality" aria-label="画面品质"><option value="high" ${settings.quality==='high'?'selected':''}>细腻 · 60 帧</option><option value="eco" ${settings.quality==='eco'?'selected':''}>节能 · 30 帧</option></select></div><h3>声音</h3><div class="setting-row"><div>总音量<small>卡片顶部的声音图标可随时开关全部声音</small></div><input id="volume" type="range" aria-label="总音量" min="0" max="1" step="0.05" value="${settings.volume}"/></div>${[['water','waterVol','池水轻漾','轻柔池水作背景，音量可以单独调整'],['weatherSound','weatherVol','四季环境音','春听鸟鸣，夏听蝉鸣，秋听叶响，冬听轻风；雨雪随天气变化']].map(([k,v,n,d])=>`<div class="setting-row"><div>${n}<small>${d}</small></div><div class="sound-ctl"><input data-vol="${v}" type="range" aria-label="${n}音量" min="0" max="1" step="0.05" value="${settings[v]}"/><input data-sound="${k}" type="checkbox" aria-label="${n}" ${settings[k]?'checked':''}/></div></div>`).join('')}<div class="setting-row"><div>互动水声<small>投喂、吞食与轻点水面的声音</small></div><input data-sound="sfx" type="checkbox" aria-label="互动水声" ${settings.sfx?'checked':''}/></div>${window.PondHost?`<div class="setting-row"><div>手机动态壁纸<small id="wallpaper-note">${PondHost.isWallpaperActive()?'池塘已在桌面上 · 轻点桌面空白处投喂':'把池塘设为手机桌面背景'}${PondHost.wallpaperStatus?.()?`<br>壁纸状态：${PondHost.wallpaperStatus().replace(/[<>&]/g,'')}`:''}</small></div><button id="set-wallpaper" class="secondary">设为壁纸</button></div>`:''}`;const layoutRow=`<div class="setting-row"><div>显示布局<small>底图方向：自动适配在竖屏窗口里旋转，双屏独立保持横向</small></div><select id="display-mode" aria-label="显示布局"><option value="auto" ${settings.displayMode==='auto'?'selected':''}>自动适配</option><option value="dual" ${settings.displayMode==='dual'?'selected':''}>双屏独立</option><option value="portrait" ${settings.displayMode==='portrait'?'selected':''}>竖屏适配</option></select></div>`;
+function renderSettings(){$('#panel-content').innerHTML=`<p class="description">把这方小天地，调成你喜欢的模样。</p><div class="setting-row"><div>游动速度<small>慢一点，也是一种生活</small></div><input id="swim-speed" type="range" aria-label="游动速度" min="0.3" max="2" step="0.1" value="${settings.speed}"/></div>${[['turtles','小乌龟','两位慢悠悠的池塘住客'],['crabs','小螃蟹','在池边石头上横着走，一有动静就钻进水里'],['butterflies','蝴蝶与蜻蜓','春夏秋随季节出现，冬季隐藏；夏夜萤火点点'],['angler','岸边钓鱼人','右下角的钓者不定时上鱼，落雪天不在'],['names','显示锦鲤名字','在水面认出你的每一位朋友'],['chat','好友对话','两尾常在一处的鱼靠近时，会小声聊上一句']].map(([k,n,d])=>`<div class="setting-row"><div>${n}<small>${d}</small></div><input data-setting="${k}" type="checkbox" aria-label="${n}" ${settings[k]?'checked':''}/></div>`).join('')}<div class="setting-row"><div>画面品质<small>节能模式限制至 30 帧</small></div><select id="quality" aria-label="画面品质"><option value="high" ${settings.quality==='high'?'selected':''}>细腻 · 60 帧</option><option value="eco" ${settings.quality==='eco'?'selected':''}>节能 · 30 帧</option></select></div><h3>声音</h3><div class="setting-row"><div>总音量<small>卡片顶部的声音图标可随时开关全部声音</small></div><input id="volume" type="range" aria-label="总音量" min="0" max="1" step="0.05" value="${settings.volume}"/></div>${[['water','waterVol','池水轻漾','轻柔池水作背景，音量可以单独调整'],['weatherSound','weatherVol','四季环境音','春听鸟鸣，夏听蝉鸣，秋听叶响，冬听轻风；雨雪随天气变化']].map(([k,v,n,d])=>`<div class="setting-row"><div>${n}<small>${d}</small></div><div class="sound-ctl"><input data-vol="${v}" type="range" aria-label="${n}音量" min="0" max="1" step="0.05" value="${settings[v]}"/><input data-sound="${k}" type="checkbox" aria-label="${n}" ${settings[k]?'checked':''}/></div></div>`).join('')}<div class="setting-row"><div>互动水声<small>投喂、吞食与轻点水面的声音</small></div><input data-sound="sfx" type="checkbox" aria-label="互动水声" ${settings.sfx?'checked':''}/></div>${window.PondHost?`<div class="setting-row"><div>手机动态壁纸<small id="wallpaper-note">${PondHost.isWallpaperActive()?'池塘已在桌面上 · 轻点桌面空白处投喂':'把池塘设为手机桌面背景'}${PondHost.wallpaperStatus?.()?`<br>壁纸状态：${PondHost.wallpaperStatus().replace(/[<>&]/g,'')}`:''}</small></div><button id="set-wallpaper" class="secondary">设为壁纸</button></div>`:''}`;const layoutRow=`<div class="setting-row"><div>显示布局<small>底图方向：自动适配在竖屏窗口里旋转，双屏独立保持横向</small></div><select id="display-mode" aria-label="显示布局"><option value="auto" ${settings.displayMode==='auto'?'selected':''}>自动适配</option><option value="dual" ${settings.displayMode==='dual'?'selected':''}>双屏独立</option><option value="portrait" ${settings.displayMode==='portrait'?'selected':''}>竖屏适配</option></select></div>`;
 const screenRow=desktopHost?`<div class="setting-row"><div>屏幕显示<small>单屏只在主屏显示池塘；多屏每块屏幕各自一个池塘；共用把所有屏幕拼成一个池塘</small></div><select id="screen-mode" aria-label="屏幕显示"><option value="single" ${settings.screenMode==='single'?'selected':''}>单屏幕显示</option><option value="multi" ${settings.screenMode==='multi'?'selected':''}>多屏幕显示</option><option value="shared" ${settings.screenMode==='shared'?'selected':''}>多屏共用显示</option></select></div>`:'';
 $('#panel-content').insertAdjacentHTML('afterbegin',screenRow+layoutRow);
 $('#display-mode').addEventListener('change',e=>{settings.displayMode=e.target.value;resize();persist();toast(e.target.value==='dual'?'已切换为双屏独立布局':e.target.value==='portrait'?'已切换为竖屏适配':'已切换为自动适配');});
@@ -1081,10 +1189,12 @@ function disposePage(){
 function setPausedState(value){paused=!!value;last=0;nextFrameAt=0;syncAudioVisibility();if(!paused&&(renderer||panelMode&&previewCanvas))ensureFrame();}
 // For a host app (the macOS menu-bar item, the Windows tray): switch weather, night or sound, pause the pond, read the current state.
 window.pondControl={
-  set(o={}){if(has(SEASONS,o.season))selectSeason(o.season);if(['sunny','cloudy','rain','snow'].includes(o.weather)){settings.weather=o.weather;settings.autoWeather=false;weatherRequest++;}if(typeof o.night==='boolean')settings.night=o.night;if(typeof o.feedMode==='boolean')setFeedMode(o.feedMode);if(typeof o.soundOn==='boolean'){settings.soundOn=o.soundOn;syncSound();}if(typeof o.zen==='boolean')setZen(o.zen);if(typeof o.find==='string'&&scene)scene.highlight={id:o.find,until:scene.time+5};applyWeather();persist();if(activePanel==='weather')renderWeather();return this.state();},
+  set(o={}){if(has(SEASONS,o.season))selectSeason(o.season);if(['sunny','cloudy','rain','snow'].includes(o.weather)){settings.weather=o.weather;settings.autoWeather=false;weatherRequest++;}if(typeof o.night==='boolean')settings.night=o.night;if(typeof o.feedMode==='boolean')setFeedMode(o.feedMode);if(typeof o.soundOn==='boolean'){settings.soundOn=o.soundOn;syncSound();}if(typeof o.zen==='boolean')setZen(o.zen);if(typeof o.cardCollapsed==='boolean')setCardCollapsed(o.cardCollapsed);if(typeof o.cardHidden==='boolean')setCardHidden(o.cardHidden);if(typeof o.find==='string'&&scene)scene.highlight={id:o.find,until:scene.time+5};applyWeather();persist();if(activePanel==='weather')renderWeather();return this.state();},
   pause(value){setPausedState(value);return this.state();},
-  state(){return{season:settings.season,weather:settings.weather,night:settings.night,autoWeather:settings.autoWeather,feedMode,soundOn:panelMode?settings.soundOn:sound.active,paused};}
+  toggleCard(){setCardHidden(!cardHidden,true);persist();return this.state();},
+  state(){return{season:settings.season,weather:settings.weather,night:settings.night,autoWeather:settings.autoWeather,feedMode,soundOn:panelMode?settings.soundOn:sound.active,paused,cardCollapsed:cardFolded,cardHidden};}
 };
+window.__pondDebug={get scene(){return scene},get simulation(){return simulation},get renderer(){return renderer}};
 window.__pondReady=true;
 window.dispatchEvent(new Event('pond-ready'));
 // The Windows host reports a tap in raw device px: once the wallpaper window lives inside the desktop,
