@@ -114,10 +114,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var rebuildWork: DispatchWorkItem?
   private var userPaused = false
   private var screensAsleep = false
-  // Latest season, weather and night the pond reported, for the menu's check marks.
+  // Latest season, weather, night and card state the pond reported, for the menu's check marks.
   private var season = "spring"
   private var weather = "sunny"
   private var night = false
+  private var cardCollapsed = true
 
   private var indexURL: URL {
     guard let url = Bundle.main.url(forResource: "index", withExtension: "html") else {
@@ -519,6 +520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if let s = options["season"] as? String { season = s }
     if let w = options["weather"] as? String { weather = w }
     if let n = options["night"] as? Bool { night = n }
+    if let c = options["cardCollapsed"] as? Bool { cardCollapsed = c }
   }
 
   // MARK: Menus
@@ -551,7 +553,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     NSApp.mainMenu = main
   }
 
-  private enum Tag: Int { case season = 90, weather = 100, night, pause, login }
+  private enum Tag: Int { case season = 90, weather = 100, night, pause, login, card }
 
   private func buildStatusItem() {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -563,15 +565,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     menu.addItem(title)
     menu.addItem(.separator())
     menu.addItem(menuItem("打开交互窗口", #selector(openInteractive), "i"))
-    // Four seasons first, then the weather that can be layered on top of each.
+    let cardItem = menuItem("显示卡片", #selector(toggleCard), "")
+    cardItem.tag = Tag.card.rawValue
+    menu.addItem(cardItem)
+    // Four seasons plus the Dragon Gate scene, then the weather layered on top of each.
     let seasonMenu = NSMenu()
-    for (name, value) in [("春 · 春暖花开", "spring"), ("夏 · 绿荫盛夏", "summer"), ("秋 · 枫染清池", "autumn"), ("冬 · 白雪映池", "winter")] {
+    for (name, value) in [("春 · 春暖花开", "spring"), ("夏 · 绿荫盛夏", "summer"), ("秋 · 枫染清池", "autumn"), ("冬 · 白雪映池", "winter"), ("龙 · 鱼跃龙门", "dragon")] {
       let s = menuItem(name, #selector(pickSeason(_:)), "")
       s.representedObject = value
       s.tag = Tag.season.rawValue
       seasonMenu.addItem(s)
     }
-    let seasonItem = NSMenuItem(title: "四季", action: nil, keyEquivalent: "")
+    let seasonItem = NSMenuItem(title: "景色", action: nil, keyEquivalent: "")
     seasonItem.submenu = seasonMenu
     menu.addItem(seasonItem)
     let weatherMenu = NSMenu()
@@ -617,6 +622,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .weather: item.state = (item.representedObject as? String) == weather ? .on : .off
         case .night: item.state = night ? .on : .off
         case .pause: item.state = userPaused ? .on : .off
+        case .card: item.state = cardCollapsed ? .off : .on
         case .login:
           if #available(macOS 13.0, *) { item.state = SMAppService.mainApp.status == .enabled ? .on : .off }
         case .none: break
@@ -636,6 +642,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc private func toggleNight() { control(["night": !night]) }
+
+  @objc private func toggleCard() { control(["cardCollapsed": !cardCollapsed]) }
 
   @objc private func togglePause() {
     userPaused.toggle()
@@ -716,6 +724,7 @@ extension AppDelegate: WKScriptMessageHandler {
       if let s = settings["season"] as? String { season = s }
       if let w = settings["weather"] as? String { weather = w }
       if let n = settings["night"] as? Bool { night = n }
+      if let c = settings["cardCollapsed"] as? Bool { cardCollapsed = c }
       if let mode = settings["screenMode"] as? String, ["single", "multi", "shared"].contains(mode), mode != screenMode {
         screenMode = mode
         UserDefaults.standard.set(mode, forKey: "MoYuScreenMode")
@@ -735,6 +744,7 @@ extension AppDelegate: WKNavigationDelegate {
       if let s = state["season"] as? String { self?.season = s }
       if let w = state["weather"] as? String { self?.weather = w }
       if let n = state["night"] as? Bool { self?.night = n }
+      if let c = state["cardCollapsed"] as? Bool { self?.cardCollapsed = c }
     }
   }
 }

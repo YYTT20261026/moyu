@@ -92,6 +92,10 @@ if (new URLSearchParams(location.search).has('debugocc')) window.__debugOcc = tr
 const wallpaperMode=pageMode==='wallpaper';
 const cornerMode=pageMode==='corner';
 const panelMode=pageMode==='panel';
+// The desktop wallpaper has a menu-bar switch to bring the card back, so it opens as just the
+// clock pill. A browser page has no such menu and must keep its card visible or the controls
+// look missing. This is a one-time default: whatever the user picks afterwards is remembered.
+if(wallpaperMode&&saved?.settings?.cardMigrated!==1){settings.cardCollapsed=true;settings.cardMigrated=1;}
 const desktopHost=!!window.chrome?.webview||!!window.webkit?.messageHandlers?.pond;
 const lightBackdrops=wallpaperMode||cornerMode||matchMedia('(pointer: coarse)').matches;
 // Only the desktop corner page gets a CPU cache budget; Android's existing policy is unchanged.
@@ -1169,9 +1173,10 @@ function disposePage(){
 function setPausedState(value){paused=!!value;last=0;nextFrameAt=0;syncAudioVisibility();if(!paused&&(renderer||panelMode&&previewCanvas))ensureFrame();}
 // For a host app (the macOS menu-bar item, the Windows tray): switch weather, night or sound, pause the pond, read the current state.
 window.pondControl={
-  set(o={}){if(has(SEASONS,o.season))selectSeason(o.season);if(['sunny','cloudy','rain','snow'].includes(o.weather)){settings.weather=o.weather;settings.autoWeather=false;weatherRequest++;}if(typeof o.night==='boolean')settings.night=o.night;if(typeof o.feedMode==='boolean')setFeedMode(o.feedMode);if(typeof o.soundOn==='boolean'){settings.soundOn=o.soundOn;syncSound();}if(typeof o.zen==='boolean')setZen(o.zen);if(typeof o.find==='string'&&scene)scene.highlight={id:o.find,until:scene.time+5};applyWeather();persist();if(activePanel==='weather')renderWeather();return this.state();},
+  set(o={}){if(has(SEASONS,o.season))selectSeason(o.season);if(['sunny','cloudy','rain','snow'].includes(o.weather)){settings.weather=o.weather;settings.autoWeather=false;weatherRequest++;}if(typeof o.night==='boolean')settings.night=o.night;if(typeof o.feedMode==='boolean')setFeedMode(o.feedMode);if(typeof o.soundOn==='boolean'){settings.soundOn=o.soundOn;syncSound();}if(typeof o.zen==='boolean')setZen(o.zen);if(typeof o.cardCollapsed==='boolean')setCardCollapsed(o.cardCollapsed);if(typeof o.find==='string'&&scene)scene.highlight={id:o.find,until:scene.time+5};applyWeather();persist();if(activePanel==='weather')renderWeather();return this.state();},
   pause(value){setPausedState(value);return this.state();},
-  state(){return{season:settings.season,weather:settings.weather,night:settings.night,autoWeather:settings.autoWeather,feedMode,soundOn:panelMode?settings.soundOn:sound.active,paused};}
+  toggleCard(){setCardCollapsed(!cardFolded);return this.state();},
+  state(){return{season:settings.season,weather:settings.weather,night:settings.night,autoWeather:settings.autoWeather,feedMode,soundOn:panelMode?settings.soundOn:sound.active,paused,cardCollapsed:cardFolded};}
 };
 window.__pondDebug={get scene(){return scene},get simulation(){return simulation},get renderer(){return renderer}};
 window.__pondReady=true;
