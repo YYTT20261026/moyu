@@ -527,7 +527,11 @@ void main(){
   // 2560×1440 design space of POND_MAP. Coordinates below are design pixels, so a sharper
   // bed image only changes the texture, never where the lotus, rocks or koi sit.
   function createGL(canvas, bedImage, sprites, onLost, floatMask, design) {
-    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'default' });
+    // WKWebView on macOS swaps the wallpaper's backing layer while the corner card is dragged
+    // (the transparent click-catcher changes level). With a discarded drawing buffer the WebGL
+    // layer comes back cleared to pale grey until the next draw, which reads as a white flash.
+    // Keeping the buffer is cheap here and makes the pond survive those layer changes.
+    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: true, powerPreference: 'default' });
     if (!gl) return null;
     const resources = { Shader: new Set(), Program: new Set(), Texture: new Set(), Framebuffer: new Set(), Buffer: new Set(), VertexArray: new Set() };
     let lost = false, disposed = false, checkFrame = true, clearState = () => {};
