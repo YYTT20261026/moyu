@@ -235,9 +235,10 @@ function layoutDragonFalls() {
   const on = settings.season === 'dragon';
   if (!dragonVideo.play || !dragonVideo.pause) return; // headless test stubs
   if (on) {
-    // file:// 的本地 mp4 被判跨源，贴不上纹理。改为加载内嵌的同源 data URL：
-    // 视频照常动，不必再退回静帧；加载失败才走原来的静帧兜底。
-    if (mediaReadable === false) {
+    // 桌面客户端是 file://：本地 mp4 贴不上 WebGL 纹理，而同目录的图片能不能读回并不能
+    // 可靠预测视频的贴图结果。只要探测出现一次 true，底图就会静帧。这里不再看探测，
+    // file:// 一律用同源内嵌视频；加载失败才退回原来的静帧兜底。
+    if (location.protocol === 'file:') {
       if (dragonVideo.dataset.embedded === '1' && dragonVideo.getAttribute('src')) {
         const again = dragonVideo.play();
         if (again && again.catch) again.catch(() => {});
@@ -245,7 +246,7 @@ function layoutDragonFalls() {
         return;
       }
       loadEmbeddedVideo().then(src => {
-        if (!src || settings.season !== 'dragon' || mediaReadable !== false) return;
+        if (!src || settings.season !== 'dragon' || location.protocol !== 'file:') return;
         dragonVideo.dataset.embedded = '1';
         dragonVideo.src = src;
         dragonVideo.preload = 'auto';
@@ -256,7 +257,7 @@ function layoutDragonFalls() {
       });
       return;
     }
-    // 还没探完就先别挂源：挂早了等于先下一遍 4.8MB，再回过头发现用不上。start() 会等探测结果。
+    // http(s) 上没有跨源问题：探测没完成前先别挂源，免得白下一遍再回过头发现用不上。
     if (mediaReadable !== true) {
       dragonVideo.pause();
       return;

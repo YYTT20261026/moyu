@@ -27,6 +27,22 @@ test('面板启动不解码底图、不创建渲染器或完整精灵，设置�
   p.context.raw=JSON.stringify(save);p.run('window.__pondSync(raw)');assert.equal(p.run('simulation.fish[0].name'),'同步鱼');assert.equal(p.run('settings.season'),'summer');assert.equal(p.counts.renderers,0);
   assert.deepEqual([p.nodes.get('#labels').width,p.nodes.get('#labels').height],[1,1]);
 });
+test('file:// 客户端始终用同源内嵌视频，图片探测结果不再让底图退回静帧',async()=>{
+  const video={dataset:{src:'assets/dragon-scene.mp4'},_src:null,preload:'none',played:0,paused:false,
+    getAttribute(k){return k==='src'?this._src:null;},set src(v){this._src=v;},get src(){return this._src;},
+    pause(){this.paused=true;},play(){this.played++;return Promise.resolve();},load(){this.loaded=true;}};
+  let bed=null;
+  const c=vm.createContext({window:{POND_DRAGON_VIDEO:'data:video/mp4;base64,AAAA'},location:{protocol:'file:'},
+    settings:{season:'dragon'},mediaReadable:true,dragonVideo:video,embeddedVideoPromise:null,
+    renderer:{setVideoBed(v){bed=v;}},console:{warn(){}},document:{head:{appendChild(){}}}});
+  vm.runInContext(section('function loadEmbeddedVideo(', '// 龙门这一场')+'\n'+section('function layoutDragonFalls(', 'function pondDpr('),c);
+  vm.runInContext('layoutDragonFalls()',c);await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(video.dataset.embedded,'1');
+  assert.equal(video.src,'data:video/mp4;base64,AAAA','探测为可读时也必须挂内嵌同源源');
+  assert.equal(video.played,1);assert.equal(bed,video);
+  vm.runInContext("settings.season='spring';layoutDragonFalls();settings.season='dragon';layoutDragonFalls()",c);
+  assert.equal(video.paused,true);assert.equal(video.played,2,'切回龙门应继续播放同一段内嵌视频');
+});
 test('面板鱼预览只在可见且开启时调度，使用30fps真实时间步，关闭后停止',()=>{
   const p=page();const dt=[];p.context.steps=dt;p.run("previewFish={};previewCanvas={};dialog.open=true;drawPreview=value=>steps.push(value);ensureFrame();");
   assert.equal(dt.length,1);let callback=p.raf.values().next().value;p.raf.clear();callback(110);assert.equal(dt.length,1);

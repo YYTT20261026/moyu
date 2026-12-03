@@ -745,14 +745,19 @@ void main(){
     // and the closing moments of each pass dissolve into the twin's opening ones: the picture keeps
     // moving, the seam goes, and outside the dissolve there is still a single video and a single draw.
     function twinFor(v) {
-      if (state.twin && state.twin.dataset.from === (v.currentSrc || v.src)) return state.twin;
+      const source = v.currentSrc || v.src || '';
+      // 内嵌视频是一个数 MB 的 data URL。克隆一个孪生元素会把整串再挂到 DOM 上，
+      // 在这台 WebView 里第二路解码不一定能起来：溶解一切到它，画面就停在那里。
+      // 单路循环虽然有一次接缝，但底图会一直动——比卡住强。
+      if (source.startsWith('data:')) return (state.twin = null);
+      if (state.twin && state.twin.dataset.from === source) return state.twin;
       if (state.twin) { try { state.twin.pause(); state.twin.removeAttribute('src'); state.twin.load(); } catch (error) { /* already gone */ } }
       let t = null;
       try { t = v.cloneNode(false); } catch (error) { t = null; }
       if (!t || !t.play) return (state.twin = null);
       // Only the source is wanted: same mute state, its own clock, and no autoplay before its turn.
       t.removeAttribute('autoplay'); t.muted = true; t.defaultMuted = true; t.playsInline = true; t.loop = true; t.preload = 'auto';
-      t.setAttribute('aria-hidden', 'true'); t.dataset.from = v.currentSrc || v.src;
+      t.setAttribute('aria-hidden', 'true'); t.dataset.from = source;
       t.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
       try { (document.body || document.documentElement).appendChild(t); t.load(); } catch (error) { return (state.twin = null); }
       return (state.twin = t);
