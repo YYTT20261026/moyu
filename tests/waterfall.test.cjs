@@ -30,8 +30,8 @@ test('没有标注 flow 时行为与原来一致：currentAt 为 0，鱼不产�
   assert.equal(sim.currentAt(f.x * W, f.y * H), 0);
   for (let i = 0; i < 300; i++) sim.step(1 / 60);
   assert.equal(f.wfIn, false);
-  assert.equal(f.wfHop, 0);
-  assert.equal(f.leap, 0);
+  assert.equal(f.wfBurst, 0);
+  assert.equal(f.wfEffort, 0);
 });
 
 test('一片瀑布区域带方向向量：命中区域并返回归一化后的屏幕方向', () => {
@@ -43,32 +43,27 @@ test('一片瀑布区域带方向向量：命中区域并返回归一化后的�
   assert.equal(sim.currentAt(.5 * W, .5 * H), 1);
 });
 
-test('同一片区域：顺箭头游=上行（爬行+爆发+跳跃），掉头=下行（加速、不跳）', () => {
+test('同一片区域：顺箭头游=上行（爬行+爆发摆尾），掉头=下行（加速）', () => {
   const run = (angle, zone) => {
     const { sim } = pond([zone], 23);
     const f = sim.fish[0];
     f.x = .5; f.y = .5; f.angle = angle; f.cruise = .45;
     // 锁住目标方向，避免鱼自己转弯导致判定来回切换
     f.goal = null; f.goalTime = 1e9;
-    let sum = 0, burstFrames = 0, maxAmp = 0, maxLeap = 0, hops = 0, prevHop = 0;
+    let sum = 0, burstFrames = 0, maxAmp = 0;
     for (let i = 0; i < 600; i++) {
       // 每帧把朝向钉住，只测“保持这个游向”时的行为
       f.angle = angle;
       sim.step(1 / 60);
       if (f.wfBurst > 0) { burstFrames++; maxAmp = Math.max(maxAmp, f.amp); }
-      maxLeap = Math.max(maxLeap, f.leap);
-      if (f.wfHop > prevHop + .5) hops++;
-      prevHop = f.wfHop;
       if (i > 60) sum += f.v;
     }
-    return { avg: sum / 539, burstFrames, maxAmp, maxLeap, hops };
+    return { avg: sum / 539, burstFrames, maxAmp };
   };
   const up = run(-Math.PI / 2, whole(UP));     // 朝屏幕上方 = 顺箭头
   const down = run(Math.PI / 2, whole(UP));    // 朝屏幕下方 = 逆箭头
   assert.ok(up.burstFrames > 0, '上行出现摆尾爆发');
-  assert.ok(up.hops > 0, '上行随机跳跃');
-  assert.ok(up.maxLeap > .4, '跳跃有可见抬升');
-  assert.equal(down.hops, 0, '下行不跳跃');
+  assert.ok(up.maxAmp > .4, '爆发时摆尾明显加大');
   assert.equal(down.burstFrames, 0, '下行不摆尾爆发');
   assert.ok(down.avg > up.avg * 1.3, `下行应明显快于上行爬行 ${down.avg} vs ${up.avg}`);
 });
@@ -97,31 +92,13 @@ test('上行不会永久停留：15 秒内一定冲出一段距离', () => {
   assert.ok(f.wfDwell <= 7.1, `逗留计时不能超过上限，实测 ${f.wfDwell}`);
 });
 
-test('跃起是一条独立完成的平滑弧线：一次跳只升降一次，不随摆尾相位反复抖动', () => {
+test('跃起状态已移除：长时间上行也不会产生 leap / arc / hop', () => {
   const { sim } = pond([whole(UP)], 23);
   const f = sim.fish[0];
   f.x = .5; f.y = .5; f.angle = -Math.PI / 2; f.cruise = .45;
-  let arcs = 0, maxLift = 0, phaseAtPeak = 0, turnsAtPeak = 0;
-  let prevArc = 0, localMax = 0, prevLift = 0, rising = false;
-  for (let i = 0; i < 1800; i++) {
-    f.angle = -Math.PI / 2;
-    sim.step(1 / 60);
-    if (f.wfArc > prevArc + .5) { arcs++; localMax = 0; rising = false; }  // 每次跃起开始，重新计数
-    prevArc = f.wfArc;
-    const lift = f.leap;
-    if (lift > prevLift) rising = true;
-    else if (rising) {
-      localMax++;
-      if (lift > maxLift) { maxLift = lift; phaseAtPeak = f.phase; turnsAtPeak = localMax; }
-      rising = false;
-    }
-    prevLift = lift;
-  }
-  assert.ok(arcs >= 3, `15 秒内应有多次跃起，实测 ${arcs}`);
-  assert.ok(maxLift > .8, `弧线应升到接近满幅，实测 ${maxLift.toFixed(2)}`);
-  // 关键：跃起包络不受摆尾频率调制。若仍乘 sin(phase*1.1)，峰值处的"局部极大"次数会远大于 1。
-  assert.ok(turnsAtPeak <= 2, `一次跃起只应有一个峰，实测局部极大 ${turnsAtPeak} 次`);
-  assert.ok(Number.isFinite(phaseAtPeak));
+  for (let i = 0; i < 1800; i++) { f.angle = -Math.PI / 2; sim.step(1 / 60); }
+  for (const key of ['leap', 'wfArc', 'wfHop', 'wfLeap', 'wfJumped', 'wfKick'])
+    assert.equal(f[key], undefined, `${key} 不应再被创建`);
 });
 
 test('挣扎强度渐入渐出：effort 不会瞬间从 0 跳到峰值', () => {

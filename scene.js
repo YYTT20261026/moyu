@@ -2164,14 +2164,11 @@
       // Pectoral fins spread when gliding or braking, fold back at speed, the inner one flares in a turn.
       const L = BODY.length * s, bl = f.v / L, pal = fishPalette(f), finDef = R.sprites[pal.kind === 'utsuri' ? 'finMoto' : 'fin'];
       const tint = pal.kind === 'utsuri' ? [1, 1, 1, .92] : this.finTint[f.palette];
-      // f.leap 已是一条独立完成的平滑弧线（core.js 的 wfArc），不要再乘摆尾相位：
-      // 那样鱼会随每次摆尾上下抖动，一秒弹好几次，看起来像触电而不是跃起。
-      const leap = Math.max(0, f.leap || 0) * 26 * this.scale;
-      const lift = override?.lift || leap;
+      // 普通游鱼不再跃起；抬升只来自鹭鸟/龙门脚本化鱼这类原有动画的 override。
+      const lift = override?.lift || 0;
       // 鱼身必须整体平移，不能只把 cy 抬高：pose 的脊骨点是绕原始位置算的绝对像素，
       // gl.js 里 Y = cy + (py - cy)*k，抬高 cy 会把鱼"缩放"到新中心，k≈0.76 时
-      // 26px 的抬升只剩 6px 位移——这就是跃起一直看不出来的真正原因。
-      // 把 cy 留在原处，改由 dy 平移（dy 在 gl.js 里是直接加在最终 Y 上的）。
+      // 抬升会被吃掉大半。把 cy 留在原处，改由 dy 平移（gl.js 里直接加在最终 Y 上）。
       const finLayer = override?.layer || 'under';
       const finFog = override ? [look.water[0], look.water[1], look.water[2], .04] : fog;
       // Eased, not switched: the fanning fades out as the fish picks up thrust, so it never pops on and off.

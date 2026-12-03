@@ -51,12 +51,12 @@ test('龙门鱼仍画在清晰的水下层，不做虚化', () => {
   assert.ok(drawn.some(d => d.layer === 'under'), '鱼体必须真的被画出来');
 });
 
-test('跃起是整条鱼平移，不是把缩放中心抬高（那样会被 k 吃掉八成）', () => {
+test('脚本化抬升是整条鱼平移，不是把缩放中心抬高（那样会被 k 吃掉八成）', () => {
   const { scene, sim, f, drawn, w, h } = pond();
   place(scene, sim, f, 1250, 430, w, h);
-  f.leap = 0; scene.koi(f, 0);
+  scene.koi(f, 0, { lift: 0 });
   const swim = drawn[drawn.length - 1], swimShadow = drawn.filter(d => d.layer === 'shadow').pop();
-  f.leap = 1; scene.koi(f, 0);
+  scene.koi(f, 0, { lift: 32 });
   const leaping = drawn[drawn.length - 1], leapShadow = drawn.filter(d => d.layer === 'shadow').pop();
   assert.equal(leaping.cy, swim.cy, '缩放中心必须留在水面，否则抬升会被 k 压缩');
   assert.equal(leaping.cx, swim.cx, '跃起不能在水平方向缩放游动位置');
