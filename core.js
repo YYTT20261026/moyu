@@ -259,12 +259,19 @@
       this.occluders=(map.occluders||[]).map(transform);
       this.fishMarginScale=map.fishMarginScale||1;
       this.nav=map.nav?{points:map.nav.points.map(([u,v])=>imageToScreen(u*map.width,v*map.height)),edges:map.nav.edges}:null;
-      // 瀑布区：dir='up' 要挣扎爬行、随机爆发摆尾后跳跃；dir='down' 只是加速通过。
-      // 没有 dir 的老数据按 down 处理，保持原先 "flow 就是加速" 的语义。
-      this.flow=(map.flow||[]).map(z=>({
-        dir:z.dir==='up'?'up':'down',
-        points:z.poly.map(([u,v])=>imageToScreen(u*map.width,v*map.height))
-      }));
+      // 瀑布是一片共用区域：poly 圈出水域，dir:[尾UV, 头UV] 指向上游。
+      // 鱼进入区域后按自己的游向与 dir 的点积判定上行还是下行，不再画两片区域。
+      this.flow=(map.flow||[]).map(z=>{
+        const points=z.poly.map(([u,v])=>imageToScreen(u*map.width,v*map.height));
+        let dir=[0,-1];
+        if (Array.isArray(z.dir) && z.dir.length===2) {
+          const a=imageToScreen(z.dir[0][0]*map.width,z.dir[0][1]*map.height);
+          const b=imageToScreen(z.dir[1][0]*map.width,z.dir[1][1]*map.height);
+          const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+          if(len>1e-6)dir=[dx/len,dy/len];
+        }
+        return {points,dir};
+      });
       this.rockSample={};this.containsSample={};this.projectSample={};this.waterSample={};
       // Stones are subtracted from the water, so a koi's *centre* can clear one while a nose or a
       // tail still hangs over the paint. Keep a bbox per stone: the body test runs every frame and
@@ -798,9 +805,11 @@
     }
     swim(f,dt,neighbours=this.fish) {
       const w=this.width,h=this.height,s=f.size*this.scale,L=BODY.length*s,random=this.random;
-      // 瀑布：上行（挣扎爬行 → 随机爆发摆尾 → 随机跳跃）与下行（直接加速）分开处理。
+      // 瀑布是一片共用区域：鱼顺着上游箭头游 = 挣扎爬行 + 随机爆发跳跃，
+      // 掉头顺流而下 = 直接加速。用鱼当前朝向与区域箭头的点积判定，掉头即切换。
       const fall=this.habitat?this.waterfallAt(f.x*w,f.y*h):null;
-      const flow=fall?1:0, upFall=!!(fall&&fall.dir==='up');
+      const flow=fall?1:0;
+      const upFall=!!(fall && (Math.cos(f.angle)*fall.dir[0]+Math.sin(f.angle)*fall.dir[1])>0);
       // A channel barely wider than the fish is a throughway, not a resting spot. Stopping there
       // blocks the following koi and reads as being stuck on the stone, so the cruise logic keeps
       // her moving until there is open water around her again.
@@ -1380,7 +1389,9 @@
       const polygons=[...waters,...map.rocks,...(map.occluders||[])];
       for(const zone of (map.flow||[])) {
         if(!zone||!Array.isArray(zone.poly)||zone.poly.length<3) throw Error(`invalid ${season} waterfall polygon`);
-        if(zone.dir!=='up'&&zone.dir!=='down') throw Error(`invalid ${season} waterfall direction`);
+        // dir 是 [尾UV, 头UV]，两个 [u,v] 点；新标注器导出这个格式。
+        if(!Array.isArray(zone.dir)||zone.dir.length!==2||zone.dir.some(p=>!Array.isArray(p)||p.length!==2||p.some(v=>!Number.isFinite(v)||v<0||v>1)))
+          throw Error(`invalid ${season} waterfall direction`);
         polygons.push(zone.poly);
       }
       for(const polygon of polygons) {

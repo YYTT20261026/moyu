@@ -88,8 +88,7 @@
         <option value="waters">waters</option>
         <option value="rocks">rocks</option>
         <option value="occluders">occluders</option>
-        <option value="fallUp">flow（瀑布上行）</option>
-        <option value="fallDown">flow（瀑布下行）</option>
+        <option value="waterfall">flow（瀑布区+方向）</option>
         <option value="nav">nav</option>
         <option value="json">原始 JSON</option>
       </select>
@@ -123,13 +122,23 @@ function fromCore() {
   if (!c || !c.POND_MAPS || !c.POND_MAPS.dragon) return null;
   const m = c.POND_MAPS.dragon;
   const conv = poly => poly.map(([u, v]) => [Math.round(u * DW), Math.round(v * DH)]);
-  const flow = m.flow || [];
+  // 新格式：每片瀑布一个 poly + 一个 dir:[尾UV, 头UV]（箭头指向上游）。
+  // 兼容上一版只有 dir:'up'/'down' 的数据，按画布上下方向补一个箭头。
+  const waterfall = [], flowDir = [];
+  for (const z of (m.flow || [])) {
+    waterfall.push(conv(z.poly));
+    if (Array.isArray(z.dir) && z.dir.length === 2 && Array.isArray(z.dir[0])) {
+      flowDir.push([conv([z.dir[0]])[0], conv([z.dir[1]])[0]]);
+    } else {
+      flowDir.push(z.dir === 'up' ? [[DW / 2, DH * .8], [DW / 2, DH * .2]]
+                                   : [[DW / 2, DH * .2], [DW / 2, DH * .8]]);
+    }
+  }
   return {
     waters: (m.waters || []).map(conv),
     rocks: (m.rocks || []).map(conv),
     occluders: (m.occluders || []).map(conv),
-    fallUp: flow.filter(z => z.dir === 'up').map(z => conv(z.poly)),
-    fallDown: flow.filter(z => z.dir === 'down').map(z => conv(z.poly)),
+    waterfall, flowDir,
     nav: m.nav
       ? { points: m.nav.points.map(([u, v]) => [Math.round(u * DW), Math.round(v * DH)]),
           edges: m.nav.edges.map(([a, b]) => [a, b]) }
@@ -151,7 +160,7 @@ const FALLBACK = {
     [[1959,952],[2032,927],[2100,918],[2190,937],[2045,1194],[2040,1132],[2035,1103],[2019,1073],[1998,1051],[1963,1034],[1936,1027],[2016,1073],[1938,1106],[1913,1119],[1898,1129],[1885,1137],[1873,1146],[1863,1158],[1885,996],[1960,953]]
   ],
   // 瀑布区域默认留空：由使用者在标注器里画好后导出，未标注前鱼的游动完全不变。
-  fallUp: [], fallDown: [],
+  waterfall: [], flowDir: [],
   nav: {
     points: [
       [624,1288],[736,1208],[1136,808],[1208,680],[1320,568],[1352,488],[1256,432],
@@ -167,28 +176,29 @@ const FALLBACK = {
   }
 };
 
-/* 图层配色：水道=蓝，遮挡=红，石头=紫，导航=黄，瀑布上行=橙，瀑布下行=青 */
+/* 图层配色：水道=蓝，遮挡=红，石头=紫，导航=黄，瀑布区域=橙，上行方向=青
+   瀑布是一片共用区域：画一个多边形圈出瀑布水域，再画一个箭头指向上游。
+   鱼进入这片区域后按自己的游向与箭头的点积决定是"挣扎上行"还是"顺势下行"。 */
 const LAYERS = {
   waters:    { name:'水道', stroke:'#38bdf8', fill:'rgba(56,189,248,.13)',  poly:true  },
   rocks:     { name:'石头', stroke:'#a78bfa', fill:'rgba(167,139,250,.16)', poly:true  },
   occluders: { name:'遮挡', stroke:'#ff5757', fill:'rgba(255,87,87,.20)',   poly:true  },
-  fallUp:    { name:'瀑布·上行', stroke:'#fb923c', fill:'rgba(251,146,60,.22)', poly:true },
-  fallDown:  { name:'瀑布·下行', stroke:'#2dd4bf', fill:'rgba(45,212,191,.22)', poly:true },
+  waterfall: { name:'瀑布区域', stroke:'#fb923c', fill:'rgba(251,146,60,.22)', poly:true },
+  flowDir:   { name:'上行方向', stroke:'#2dd4bf', fill:'rgba(45,212,191,0)',  poly:true, arrow:true },
   nav:       { name:'导航', stroke:'#facc15', fill:'rgba(250,204,21,.0)',   poly:false }
 };
-const ORDER = ['waters','rocks','occluders','fallUp','fallDown','nav'];
-const FLOW_LAYERS = ['fallUp','fallDown'];  // 导出成 core.js 的 map.flow，带 dir
-const STORE_KEY = 'dragon-annotation-v2';
+const ORDER = ['waters','rocks','occluders','waterfall','flowDir','nav'];
+const STORE_KEY = 'dragon-annotation-v3';
 
 const clone = o => JSON.parse(JSON.stringify(o));
 const clamp = (v,a,b) => v<a?a:v>b?b:v;
 
 /* ───────────────────────────── 状态 ───────────────────────────── */
 const S = {
-  waters: [], rocks: [], occluders: [], fallUp: [], fallDown: [],
+  waters: [], rocks: [], occluders: [], waterfall: [], flowDir: [],
   nav: { points: [], edges: [] },
   active: 'waters',
-  show: { waters:true, rocks:true, occluders:true, fallUp:true, fallDown:true, nav:true },
+  show: { waters:true, rocks:true, occluders:true, waterfall:true, flowDir:true, nav:true },
   draft: null,      // { layer, pts:[] }
   sel: null,        // {kind:'vert'|'draft'|'nav'|'poly', ...}
   bedOpacity: .8
@@ -198,16 +208,33 @@ let coreOk = true;
 function loadInitial(useStore) {
   if (useStore) {
     try {
-      // v1 缓存是加瀑布层之前存的：迁移过来，别让用户之前的标注因为版本号变了而消失。
-      const raw = localStorage.getItem(STORE_KEY) || localStorage.getItem('dragon-annotation-v1');
-      if (raw) {
-        const o = JSON.parse(raw);
-        if (o && o.waters && o.rocks && o.occluders && o.nav) {
-          S.waters = o.waters; S.rocks = o.rocks; S.occluders = o.occluders;
-          S.fallUp = o.fallUp || []; S.fallDown = o.fallDown || [];
-          S.nav = { points: o.nav.points || [], edges: o.nav.edges || [] };
-          return true;
+      // 逐级迁移旧缓存：v1 无瀑布层，v2 是两片分离区域，v3 是一片区域 + 箭头。
+      // 只为不丢用户已经画好的水域/石头/遮挡/导航。
+      let o = null;
+      for (const key of [STORE_KEY, 'dragon-annotation-v2', 'dragon-annotation-v1']) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        try { o = JSON.parse(raw); } catch (err) { continue; }
+        if (o && o.waters && o.rocks && o.occluders && o.nav) break;
+        o = null;
+      }
+      if (o) {
+        S.waters = o.waters; S.rocks = o.rocks; S.occluders = o.occluders;
+        S.nav = { points: o.nav.points || [], edges: o.nav.edges || [] };
+        if (o.waterfall && o.flowDir) {
+          S.waterfall = o.waterfall; S.flowDir = o.flowDir;
+        } else {
+          // v2 的两片区域并成一整片，箭头按各自原来的方向补上。
+          for (const poly of (o.fallUp || [])) {
+            S.waterfall.push(poly);
+            S.flowDir.push([[DW / 2, DH * .8], [DW / 2, DH * .2]]);
+          }
+          for (const poly of (o.fallDown || [])) {
+            S.waterfall.push(poly);
+            S.flowDir.push([[DW / 2, DH * .2], [DW / 2, DH * .8]]);
+          }
         }
+        return true;
       }
     } catch (err) { /* 损坏就退回源码数据 */ }
   }
@@ -216,14 +243,15 @@ function loadInitial(useStore) {
   const use = src || FALLBACK;
   S.waters = clone(use.waters); S.rocks = clone(use.rocks);
   S.occluders = clone(use.occluders); S.nav = clone(use.nav);
-  S.fallUp = clone(use.fallUp || []); S.fallDown = clone(use.fallDown || []);
+  S.waterfall = clone(use.waterfall || []); S.flowDir = clone(use.flowDir || []);
   return false;
 }
 
 /* ───────────────────────────── 历史栈 ───────────────────────────── */
 const hist = { undo: [], redo: [] };
 const snap = () => JSON.stringify({
-  waters:S.waters, rocks:S.rocks, occluders:S.occluders, fallUp:S.fallUp, fallDown:S.fallDown, nav:S.nav, draft:S.draft
+  waters:S.waters, rocks:S.rocks, occluders:S.occluders,
+  waterfall:S.waterfall, flowDir:S.flowDir, nav:S.nav, draft:S.draft
 });
 function pushHist() {
   hist.undo.push(snap());
@@ -234,7 +262,7 @@ function pushHist() {
 function restore(str) {
   const o = JSON.parse(str);
   S.waters = o.waters; S.rocks = o.rocks; S.occluders = o.occluders;
-  S.fallUp = o.fallUp || []; S.fallDown = o.fallDown || [];
+  S.waterfall = o.waterfall || []; S.flowDir = o.flowDir || [];
   S.nav = o.nav; S.draft = o.draft || null;
   if (S.sel && !selValid(S.sel)) S.sel = null;
   dirty = true; syncUI();
@@ -259,7 +287,7 @@ function save() {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
         waters:S.waters, rocks:S.rocks, occluders:S.occluders,
-        fallUp:S.fallUp, fallDown:S.fallDown, nav:S.nav
+        waterfall:S.waterfall, flowDir:S.flowDir, nav:S.nav
       }));
     } catch (err) { /* 配额满了就算了 */ }
   }, 400);
@@ -330,7 +358,10 @@ function pickPoint(x, y) {
     scan(polys[pi], i => ({ kind:'vert', layer:S.active, poly:pi, index:i }));
   }
   if (S.draft && S.draft.layer === S.active) {
-    scan(S.draft.pts, i => ({ kind:'draft', index:i }));
+    // 画箭头时起点附近不再可重选，否则第二次点击总落在起点上，永远放不下终点。
+    if (!LAYERS[S.active].arrow || S.draft.pts.length < 1) {
+      scan(S.draft.pts, i => ({ kind:'draft', index:i }));
+    }
   }
   return best;
 }
@@ -339,6 +370,8 @@ function pickPoly(x, y) {
   if (S.active === 'nav') return null;
   const polys = S[S.active] || [];
   for (let pi = polys.length - 1; pi >= 0; pi--) {
+    // 箭头不是闭合区域，点内部不应整体拖动它；只能拖它的端点。
+    if (LAYERS[S.active].arrow) continue;
     if (inside(polys[pi], x, y)) return { kind:'poly', layer:S.active, poly:pi };
   }
   return null;
@@ -409,10 +442,12 @@ function closeDraft() {
     const last = pts[pts.length - 1];
     if (!last || dist2(p[0], p[1], last[0], last[1]) > 3) pts.push([p[0], p[1]]);
   }
-  if (pts.length > 2 && dist2(pts[0][0], pts[0][1], pts[pts.length-1][0], pts[pts.length-1][1]) <= 3) pts.pop();
-  const layer = d.layer;
+  const layer = d.layer, arrow = !!LAYERS[layer].arrow;
+  if (!arrow && pts.length > 2 && dist2(pts[0][0], pts[0][1], pts[pts.length-1][0], pts[pts.length-1][1]) <= 3) pts.pop();
   S.draft = null;
-  if (pts.length >= 3) {
+  // 方向箭头只需要起点 + 终点；多画的后续点忽略，避免线段变折线。
+  if (arrow) pts.length = Math.min(2, pts.length);
+  if (pts.length >= (arrow ? 2 : 3)) {
     S[layer].push(pts);
     S.sel = { kind:'poly', layer, poly:S[layer].length - 1 };
   }
@@ -504,6 +539,19 @@ function drawPoly(p, cfg, active, isDraft, k, pi) {
   if (isDraft) ctx.setLineDash([7 / k, 5 / k]);
   ctx.stroke();
   ctx.setLineDash([]);
+  if (cfg.arrow && p.length >= 2) {
+    // 箭头：从 p[0] 指向 p[1]，箭尖画在末端，标示"上游"方向。
+    const [x0, y0] = p[0], [x1, y1] = p[1], a = Math.atan2(y1 - y0, x1 - x0);
+    const L = 16 / k, wing = .42;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x1 - L * Math.cos(a - wing), y1 - L * Math.sin(a - wing));
+    ctx.lineTo(x1 - L * Math.cos(a + wing), y1 - L * Math.sin(a + wing));
+    ctx.closePath();
+    ctx.globalAlpha = active ? 1 : .45;
+    ctx.fillStyle = cfg.stroke; ctx.fill();
+    ctx.globalAlpha = 1;
+  }
   if (active) {
     const r = 4.4 / k;
     p.forEach(([x, y], i) => {
@@ -745,6 +793,7 @@ cv.addEventListener('dblclick', e => {
     if (i >= 0) { pushHist(); S.nav.edges.splice(i, 1); dirty = true; syncUI(); }
     return;
   }
+  if (LAYERS[S.active].arrow) return;   // 箭头固定两个端点，不允许插点
   const ed = pickEdge(x, y);
   if (ed) {
     pushHist();
@@ -800,17 +849,20 @@ const fmtSeq = seq => '[\n' + seq.map(p => '        ' + fmtPoly(p)).join(',\n') 
 function blockWaters() { return '      waters: ' + fmtSeq(S.waters) + ','; }
 function blockRocks()  { return '      rocks: ' + fmtSeq(S.rocks) + ','; }
 function blockOcc()    { return '      occluders: ' + fmtSeq(S.occluders) + ','; }
-// 瀑布区：dir='up' 上行（挣扎摆尾 + 随机跳跃），dir='down' 下行（直接加速通过）。
+// 瀑布区：一片多边形水域 + 一个箭头指向上游（dir:[尾UV, 头UV]）。
+// 运行时按鱼的游向与箭头的点积自动判定上行/下行。
 // 空层不导出，未标注时 core.js 完全没有 flow，鱼的游动与改动前一致。
 function blockFlow() {
-  const zones = [
-    ...S.fallUp.map(poly => ({ dir:'up', poly })),
-    ...S.fallDown.map(poly => ({ dir:'down', poly }))
-  ];
-  if (!zones.length) return '';
-  const conv = poly => poly.map(([x, y]) => [+(x / DW).toFixed(5), +(y / DH).toFixed(5)]);
+  if (!S.waterfall.length) return '';
+  const uv = ([x, y]) => [+(x / DW).toFixed(5), +(y / DH).toFixed(5)];
+  const zones = S.waterfall.map(poly => {
+    const arrow = S.flowDir.find(a => a.length >= 2 && inside(poly, a[0][0], a[0][1])) ||
+                  S.flowDir[0] ||
+                  [[DW / 2, DH * .8], [DW / 2, DH * .2]];  // 没画箭头就默认朝上
+    return { poly: poly.map(uv), dir: [uv(arrow[0]), uv(arrow[1])] };
+  });
   return '      flow: [\n' + zones.map(z =>
-    '        { dir: ' + JSON.stringify(z.dir) + ', poly: ' + fmtPoly(conv(z.poly)) + ' }'
+    '        { poly: ' + fmtPoly(z.poly) + ', dir: ' + fmtPoly(z.dir) + ' }'
   ).join(',\n') + '\n      ],';
 }
 function blockNav() {
@@ -827,11 +879,11 @@ function buildOut(kind) {
   if (kind === 'waters')    return blockWaters();
   if (kind === 'rocks')     return blockRocks();
   if (kind === 'occluders') return blockOcc();
-  if (kind === 'fallUp' || kind === 'fallDown') return blockFlow();
+  if (kind === 'waterfall' || kind === 'flowDir') return blockFlow();
   if (kind === 'nav')       return blockNav();
   if (kind === 'json')      return JSON.stringify({
     waters:S.waters, rocks:S.rocks, occluders:S.occluders,
-    fallUp:S.fallUp, fallDown:S.fallDown, nav:S.nav
+    waterfall:S.waterfall, flowDir:S.flowDir, nav:S.nav
   }, null, 1);
   const flow = blockFlow();
   return [
@@ -850,9 +902,11 @@ function refreshOut() {
   // 体检
   const bad = [];
   if (!coreOk) bad.push('没读到 core.js，用的是内置备份');
-  for (const lay of ['waters','rocks','occluders',...FLOW_LAYERS]) {
+  for (const lay of ['waters','rocks','occluders','waterfall']) {
     S[lay].forEach((p, i) => { if (p.length < 3) bad.push(`${LAYERS[lay].name} #${i} 只有 ${p.length} 个点`); });
   }
+  if (S.waterfall.length && !S.flowDir.length) bad.push('画了瀑布区域但没有上行方向箭头（导出会默认朝上）');
+  S.flowDir.forEach((p, i) => { if (p.length !== 2) bad.push(`上行方向 #${i} 需要恰好 2 个点`); });
   S.nav.edges.forEach(([a, b]) => {
     if (!S.nav.points[a] || !S.nav.points[b]) bad.push(`导航边 [${a},${b}] 指向不存在的点`);
   });
@@ -919,7 +973,11 @@ function syncUI() {
   document.getElementById('btn-redo').disabled = !hist.redo.length;
   document.getElementById('hint').textContent = isNav
     ? '点空白加导航点 · 拖动点移动 · 选中一点后 Shift+点另一点=连边/断边 · 双击边删除'
-    : '点内部=整体拖动 · 拖顶点=单点调整 · 双击边上插点 · 方向键微调（Shift ×10）';
+    : S.active === 'flowDir'
+      ? '先点箭头起点，再点终点（Enter 闭合）· 箭头指向上游 · 拖端点调整方向'
+      : S.active === 'waterfall'
+        ? '画一片闭合区域圈住瀑布水域 · 点内部=整体拖动 · 拖顶点=单点调整 · 再用「上行方向」层画箭头'
+        : '点内部=整体拖动 · 拖顶点=单点调整 · 双击边上插点 · 方向键微调（Shift ×10）';
   syncStatus();
   refreshOut();
 }
@@ -954,7 +1012,7 @@ document.getElementById('btn-reset').onclick = () => {
   const src = fromCore() || FALLBACK;
   S.waters = clone(src.waters); S.rocks = clone(src.rocks);
   S.occluders = clone(src.occluders); S.nav = clone(src.nav);
-  S.fallUp = clone(src.fallUp || []); S.fallDown = clone(src.fallDown || []);
+  S.waterfall = clone(src.waterfall || []); S.flowDir = clone(src.flowDir || []);
   S.sel = null; S.draft = null;
   dirty = true; syncUI(); save();
 };
