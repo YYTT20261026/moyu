@@ -97,6 +97,61 @@ test('上行不会永久停留：15 秒内一定冲出一段距离', () => {
   assert.ok(f.wfDwell <= 7.1, `逗留计时不能超过上限，实测 ${f.wfDwell}`);
 });
 
+test('跃起是一条独立完成的平滑弧线：一次跳只升降一次，不随摆尾相位反复抖动', () => {
+  const { sim } = pond([whole(UP)], 23);
+  const f = sim.fish[0];
+  f.x = .5; f.y = .5; f.angle = -Math.PI / 2; f.cruise = .45;
+  let arcs = 0, maxLift = 0, phaseAtPeak = 0, turnsAtPeak = 0;
+  let prevArc = 0, localMax = 0, prevLift = 0, rising = false;
+  for (let i = 0; i < 1800; i++) {
+    f.angle = -Math.PI / 2;
+    sim.step(1 / 60);
+    if (f.wfArc > prevArc + .5) { arcs++; localMax = 0; rising = false; }  // 每次跃起开始，重新计数
+    prevArc = f.wfArc;
+    const lift = f.leap;
+    if (lift > prevLift) rising = true;
+    else if (rising) {
+      localMax++;
+      if (lift > maxLift) { maxLift = lift; phaseAtPeak = f.phase; turnsAtPeak = localMax; }
+      rising = false;
+    }
+    prevLift = lift;
+  }
+  assert.ok(arcs >= 3, `15 秒内应有多次跃起，实测 ${arcs}`);
+  assert.ok(maxLift > .8, `弧线应升到接近满幅，实测 ${maxLift.toFixed(2)}`);
+  // 关键：跃起包络不受摆尾频率调制。若仍乘 sin(phase*1.1)，峰值处的"局部极大"次数会远大于 1。
+  assert.ok(turnsAtPeak <= 2, `一次跃起只应有一个峰，实测局部极大 ${turnsAtPeak} 次`);
+  assert.ok(Number.isFinite(phaseAtPeak));
+});
+
+test('挣扎强度渐入渐出：effort 不会瞬间从 0 跳到峰值', () => {
+  const { sim } = pond([whole(UP)], 7);
+  const f = sim.fish[0];
+  f.x = .5; f.y = .5; f.angle = -Math.PI / 2; f.cruise = .45;
+  let maxJump = 0, prev = 0;
+  for (let i = 0; i < 1800; i++) {
+    f.angle = -Math.PI / 2;
+    sim.step(1 / 60);
+    maxJump = Math.max(maxJump, Math.abs(f.wfEffort - prev));
+    prev = f.wfEffort;
+  }
+  // 60fps 下包络每帧变化上限约 0.04；开关式实现会是 0.5 以上。
+  assert.ok(maxJump < .1, `effort 应平滑涨落，实测单帧最大跳变 ${maxJump.toFixed(3)}`);
+});
+
+test('下行速度明显更快：目标速度倍率高于上行爬行的 3 倍', () => {
+  const speed = angle => {
+    const { sim } = pond([whole(UP)], 23);
+    const f = sim.fish[0];
+    f.x = .5; f.y = .5; f.angle = angle; f.cruise = .45; f.goalTime = 1e9;
+    let sum = 0;
+    for (let i = 0; i < 300; i++) { f.angle = angle; sim.step(1 / 60); if (i > 60) sum += f.v; }
+    return sum / 239;
+  };
+  const up = speed(-Math.PI / 2), down = speed(Math.PI / 2);
+  assert.ok(down > up * 3, `下行应快于上行爬行 3 倍以上，实测 ${down.toFixed(1)} vs ${up.toFixed(1)}`);
+});
+
 test('导出格式：一片 poly + dir 两点，能被校验器接受', () => {
   const flow = [{ poly: [[.2, .1], [.4, .1], [.4, .5], [.2, .5]], dir: [[.3, .4], [.3, .2]] }];
   const map = { ...core.POND_MAPS.dragon, flow };

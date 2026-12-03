@@ -409,6 +409,8 @@
     // 只在 wake() 里按随机数取一次，之后每次进区域沿用，避免每条鱼动作整齐一致。
     f.wfIn = false; f.wfBurst = 0; f.wfNext = 0; f.wfRate = 1;
     f.wfLeap = false; f.wfJumped = false; f.wfHop = 0; f.wfDwell = 0;
+    // 自然化：挣扎强度用渐入渐出包络，跃起是一条独立完成的平滑弧线，不再随摆尾相位抖动。
+    f.wfEffort = 0; f.wfPeak = 1; f.wfArc = 0;
     f.cruise = (.3 + random() * .22) * clamp(Number(f.speed) || 1, .5, 1.5);
     // Old koi keep to a gentler pace.
     const age = koiAge(f);
@@ -943,37 +945,51 @@
         if (typeof f.wfHop!=='number') {
           f.wfIn=false; f.wfBurst=0; f.wfNext=.3+random()*1.2; f.wfRate=1;
           f.wfLeap=false; f.wfJumped=false; f.wfHop=0; f.wfDwell=0;
+          f.wfEffort=0; f.wfPeak=1; f.wfArc=0;
         }
         f.rest=0; f.idle*=Math.max(0,1-dt*5);
         if (upFall) {
           if (!f.wfIn) { f.wfIn=true; f.wfDwell=0; f.wfNext=.3+random()*1.2; f.wfBurst=0; f.wfLeap=false; }
           f.wfDwell+=dt;
-          want*=.55; turnGain+=.6;                       // 爬行：慢，但一直往前
-          f.depthGoal+=(.14-f.depthGoal)*Math.min(1,dt*2);
+          want*=.62; turnGain+=.5;                       // 爬行：慢，但一直往前
+          f.depthGoal+=(.15-f.depthGoal)*Math.min(1,dt*2);
           f.wfBurst=Math.max(0,f.wfBurst-dt);
           if (f.wfBurst<=0 && f.wfLeap && !f.wfJumped) {
-            // 一次爆发结束，按这条鱼.random() 的决定跳跃；跳跃给一记向前的冲量把她带出瀑布。
-            f.wfJumped=true; f.wfHop=1; wfJumpNow=true;
-            f.wfNext=.7+random()*1.6; f.wfDwell=0;
+            // 一次爆发结束：按这条鱼的随机数决定是否跃起。弧线单独计时，完成一整跳。
+            f.wfJumped=true; f.wfHop=1; f.wfArc=1; wfJumpNow=true;
+            f.wfNext=.8+random()*1.8; f.wfDwell=0;
           } else if (f.wfBurst<=0) {
             f.wfNext-=dt;
             if (f.wfNext<=0) {
-              f.wfBurst=.4+random()*1.2;                 // 摆尾时长随机
-              f.wfRate=1.3+random()*1.5;                 // 摆尾频率随机
+              f.wfBurst=.6+random()*1.4;                 // 摆尾时长随机
+              f.wfRate=1.2+random()*1.1;                 // 摆尾频率随机（收敛了上限，原来 2.8 太抖）
+              f.wfPeak=.55+random()*.45;                 // 这次爆发用多大力，随机
               f.wfLeap=random()<.55;                     // 是否跳跃随机
               f.wfJumped=false;
             }
           }
+          // 挣扎力度渐入渐出：爆发开始时慢慢鼓起，结束时慢慢落下，不再瞬间开关。
+          const effortGoal=f.wfBurst>0?f.wfPeak:0;
+          f.wfEffort+=(effortGoal-f.wfEffort)*Math.min(1,dt*(effortGoal>f.wfEffort?2.2:3.4));
           // 逗留超过 7 秒就强制收尾跳一次，保证没有鱼会停在瀑布上。
           if (f.wfDwell>7 && !f.wfJumped) { f.wfBurst=0; f.wfLeap=true; f.wfNext=0; }
         } else {
           f.wfIn=false;
-          want*=1.9; turnGain+=flow*2;                    // 下行不费劲：直接加速
-          f.depthGoal+=(.18-f.depthGoal)*Math.min(1,dt*2.4*flow);
+          f.wfEffort+=(0-f.wfEffort)*Math.min(1,dt*4);
+          want*=2.6; turnGain+=flow*1.4;                  // 下行不费劲：更快顺流通过
+          f.depthGoal+=(.14-f.depthGoal)*Math.min(1,dt*2.4*flow);
         }
-      } else if (f.wfIn) { f.wfIn=false; f.wfBurst=0; f.wfDwell=0; }
+      } else if (f.wfIn) {
+        // 游出瀑布时也不许把挣扎力度瞬间清零：交给下面的公共衰减平滑落下。
+        f.wfIn=false; f.wfBurst=0; f.wfDwell=0;
+      }
       if (typeof f.wfHop!=='number') f.wfHop=0;
-      f.wfHop=Math.max(0,f.wfHop-dt*1.6);
+      f.wfHop=Math.max(0,f.wfHop-dt*2);
+      // 不在瀑布里时 effort 也平滑衰减；进区域时的渐入由上面的包络负责。
+      if (!fall) f.wfEffort=Math.max(0,(f.wfEffort||0)-dt*0.8);
+      // 跃起走一条 0→1→0 的平滑弧线（约 0.7 秒），一次跳完成，不随摆尾相位上下抖动。
+      f.wfArc=Math.max(0,(f.wfArc||0)-dt/0.7);
+      const arcLift=Math.sin(Math.PI*(1-f.wfArc));
       // The fade itself. With no pellet in reach, interest decays at this fish's own rate instead of
       // stopping dead: the throttle comes back gradually, the shoal pushes come back gradually, and
       // the collision push is carried over and then eased back to full. When the last pellet went all
@@ -1223,6 +1239,13 @@
         f.turn*=.2;f.turnSweep=0;f.bankHold=0;f.bankSide=0;f.spinCooldown=1.5;
         f.goal=null;f.navPath=null;f.foodNav=null;f.patrolLeg=null;
       }
+      // 跃起的前冲：把目标速度在弧线里抬高一点，让推力系统把她渐进加速，而不是瞬间赋值速度。
+      // 放在这里（推力计算之前）才有效。
+      if (wfJumpNow) f.wfKick=.55;
+      if (f.wfKick>0) {
+        want+=L*f.wfKick*1.6;
+        f.wfKick=Math.max(0,f.wfKick-dt*2.4);
+      }
       // Thrust follows how much speed is still missing, so the tailbeat swells and fades with the effort
       // instead of snapping between "beating" and "gliding".
       const need=clamp((want-f.v)/(want*.55+1e-3),0,1);
@@ -1237,9 +1260,9 @@
       // to thrust alone made the tail churn while the body barely moved.
       // The terms above (turn, speed, thrust) flicker frame to frame when a crowd keeps nudging her heading,
       // so the target rate is low-passed: the beat frequency has to change smoothly or the tail visibly stutters.
-      // 上行爆发时摆尾骤然又急又大；其余时候沿用普通速率，让"剧烈摆动一会"是相对安静爬行而言的。
-      const burst=upFall&&f.wfBurst>0?f.wfRate:0;
-      const rateGoal=.35+f.thrust*.5+bl*2.2+Math.abs(f.turn)*.45+flow*2.4+(burst?burst*3.2:0);
+      // 挣扎强度走渐入渐出的包络：摆尾频率与幅度随 effort 平滑涨落，不再瞬间开关式抽动。
+      const effort=upFall?(f.wfEffort||0):0;
+      const rateGoal=.35+f.thrust*.5+bl*2.2+Math.abs(f.turn)*.45+flow*1.1+effort*f.wfRate*2.6;
       const prevRate=Number.isFinite(f.phaseRate)?f.phaseRate:rateGoal;
       f.phaseRate=prevRate+(rateGoal-prevRate)*Math.min(1,dt*3.5);
       f.phase=(f.phase+dt*TAU*f.phaseRate)%(TAU*1000);
@@ -1247,10 +1270,9 @@
       // speed: thrust drops to almost nothing in steady gliding, and tying the beat to thrust alone
       // left her as straight as a stick between strokes. Speed is the reliable signal here.
       const beating=clamp(bl/.5,0,1);
-      const ampGoal=clamp(.12+.5*beating+.38*f.thrust*Math.min(1,.5+bl*.6)+Math.min(.4,Math.abs(f.turn)*.25)+flow*.25+(burst?burst*.42:0),0,1.25);
-      f.amp+=(ampGoal-f.amp)*Math.min(1,dt*(burst?9:4));
-      f.leap+=(((upFall?f.wfHop:0)-f.leap)*Math.min(1,dt*7));
-      if (wfJumpNow) f.v=Math.max(f.v,L*2.4);              // 跳跃：一记向前的冲量
+      const ampGoal=clamp(.12+.5*beating+.38*f.thrust*Math.min(1,.5+bl*.6)+Math.min(.4,Math.abs(f.turn)*.25)+flow*.18+effort*.46,0,1.2);
+      f.amp+=(ampGoal-f.amp)*Math.min(1,dt*4);
+      f.leap+=((upFall?arcLift:0)-f.leap)*Math.min(1,dt*9);
       x+=Math.cos(f.angle)*f.v*dt;y+=Math.sin(f.angle)*f.v*dt;
       if(this.habitat&&!this.isWater(x,y,this.fishMargin(f))){
         const oldX=f.x*w,oldY=f.y*h,edge=this.habitat.sample(oldX,oldY,this.edgeSample),margin=this.fishMargin(f);
