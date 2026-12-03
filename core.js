@@ -949,22 +949,28 @@
         }
         f.rest=0; f.idle*=Math.max(0,1-dt*5);
         if (upFall) {
-          if (!f.wfIn) { f.wfIn=true; f.wfDwell=0; f.wfNext=.3+random()*1.2; f.wfBurst=0; f.wfLeap=false; }
+          if (!f.wfIn) {
+            f.wfIn=true; f.wfDwell=0; f.wfNext=.15+random()*.5; f.wfBurst=0;
+            f.wfLeap=false; f.wfJumped=false;
+          }
           f.wfDwell+=dt;
           want*=.62; turnGain+=.5;                       // 爬行：慢，但一直往前
           f.depthGoal+=(.15-f.depthGoal)*Math.min(1,dt*2);
           f.wfBurst=Math.max(0,f.wfBurst-dt);
-          if (f.wfBurst<=0 && f.wfLeap && !f.wfJumped) {
-            // 一次爆发结束：按这条鱼的随机数决定是否跃起。弧线单独计时，完成一整跳。
+          // 跃起时机：攒到一定力度后，在爆发中或爆发末尾都可以跳。鱼路过瀑布区通常很短，
+          // 若只在爆发结束时才跳，多数鱼还没攒够就游走了，画面上几乎看不到跃起。
+          const canJump=f.wfLeap && !f.wfJumped &&
+            ((f.wfBurst<=0) || (f.wfEffort>.3+f.wfPeak*.25));
+          if (canJump) {
             f.wfJumped=true; f.wfHop=1; f.wfArc=1; wfJumpNow=true;
-            f.wfNext=.8+random()*1.8; f.wfDwell=0;
+            f.wfNext=.4+random()*.9; f.wfDwell=0;
           } else if (f.wfBurst<=0) {
             f.wfNext-=dt;
             if (f.wfNext<=0) {
               f.wfBurst=.6+random()*1.4;                 // 摆尾时长随机
               f.wfRate=1.2+random()*1.1;                 // 摆尾频率随机（收敛了上限，原来 2.8 太抖）
               f.wfPeak=.55+random()*.45;                 // 这次爆发用多大力，随机
-              f.wfLeap=random()<.55;                     // 是否跳跃随机
+              f.wfLeap=random()<.8;                      // 多数爆发会跃起，仍留随机
               f.wfJumped=false;
             }
           }
@@ -988,7 +994,7 @@
       // 不在瀑布里时 effort 也平滑衰减；进区域时的渐入由上面的包络负责。
       if (!fall) f.wfEffort=Math.max(0,(f.wfEffort||0)-dt*0.8);
       // 跃起走一条 0→1→0 的平滑弧线（约 0.7 秒），一次跳完成，不随摆尾相位上下抖动。
-      f.wfArc=Math.max(0,(f.wfArc||0)-dt/0.7);
+      f.wfArc=Math.max(0,(f.wfArc||0)-dt/0.85);
       const arcLift=Math.sin(Math.PI*(1-f.wfArc));
       // The fade itself. With no pellet in reach, interest decays at this fish's own rate instead of
       // stopping dead: the throttle comes back gradually, the shoal pushes come back gradually, and
@@ -1241,7 +1247,7 @@
       }
       // 跃起的前冲：把目标速度在弧线里抬高一点，让推力系统把她渐进加速，而不是瞬间赋值速度。
       // 放在这里（推力计算之前）才有效。
-      if (wfJumpNow) f.wfKick=.55;
+      if (wfJumpNow) f.wfKick=.8;
       if (f.wfKick>0) {
         want+=L*f.wfKick*1.6;
         f.wfKick=Math.max(0,f.wfKick-dt*2.4);

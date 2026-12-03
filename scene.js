@@ -2166,7 +2166,7 @@
       const tint = pal.kind === 'utsuri' ? [1, 1, 1, .92] : this.finTint[f.palette];
       // f.leap 已是一条独立完成的平滑弧线（core.js 的 wfArc），不要再乘摆尾相位：
       // 那样鱼会随每次摆尾上下抖动，一秒弹好几次，看起来像触电而不是跃起。
-      const leap = Math.max(0, f.leap || 0) * 15 * this.scale;
+      const leap = Math.max(0, f.leap || 0) * 26 * this.scale;
       const lift = override?.lift || leap, by = cy - lift;
       const finLayer = override?.layer || 'under';
       const finFog = override ? [look.water[0], look.water[1], look.water[2], .04] : fog;
