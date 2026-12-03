@@ -401,7 +401,7 @@
   // Runtime-only swimming state; never persisted.
   function wake(f, random) {
     if (f.v !== undefined) return;
-    f.v = 0; f.turn = 0; f.thrust = 0; f.amp = .25; f.beating = false; f.idle = 0;
+    f.v = 0; f.turn = 0; f.thrust = 0; f.amp = .25; f.beating = false; f.idle = 0; f.bodySway = 0;
     f.depth = .25 + random() * .55; f.depthGoal = f.depth;
     f.goal = null; f.goalTime = 0; f.navPath = null; f.foodNav = null; f.rest = 0; f.flee = 0; f.fleeAngle = 0;
     f.foodT = 0; f.yieldHold = 0; f.yieldSide = 1;
@@ -460,7 +460,11 @@
       // The wave runs down the whole body, not just the tail. A koi propels herself with an S-shape
       // that starts behind the gills; an envelope that stayed at zero until 20% of the length made
       // the front half dead straight and the fish looked like a rigid torpedo between strokes.
-      const u = i / n, env = .12 + .88 * Math.pow(Math.max(0, (u - .02) / .98), 1.35), lat = amp * env * Math.sin(f.phase - u * 5.4);
+      const u = i / n, tail = Math.pow(Math.max(0, (u - .02) / .98), 1.35), sway = f.bodySway || 0;
+      // 平时仍是头轻尾重的行波；上游把头胸段也卷进来（sway 为 1 时 u=0 处从 .12 抬到 .5），
+      // 尾端也顺势加深一点，整条鱼看着都在拧，而不只是尾巴在甩。
+      const env = .12 + .88 * tail + sway * .5 * (1 - tail * .35);
+      const lat = amp * env * Math.sin(f.phase - u * 5.4);
       out[i*4] = p[i*2] - ty * lat; out[i*4+1] = p[i*2+1] + tx * lat;
     }
     for (let i = 0; i <= n; i++) {
@@ -942,7 +946,7 @@
         // 所以这里补一次惰性初始化，避免 undefined-dt 变成 NaN 卡住整条鱼。
         if (typeof f.wfEffort!=='number' || typeof f.wfDwell!=='number') {
           f.wfIn=false; f.wfBurst=0; f.wfNext=.3+random()*1.2; f.wfRate=1;
-          f.wfDwell=0; f.wfEffort=0; f.wfPeak=1;
+          f.wfDwell=0; f.wfEffort=0; f.wfPeak=1; f.bodySway=0;
         }
         f.rest=0; f.idle*=Math.max(0,1-dt*5);
         if (upFall) {
@@ -1256,6 +1260,11 @@
       // 普通水域仍卡在 1.2，免得四季池塘的鱼看着像在抽。
       const ampGoal=clamp(.12+.5*beating+.38*f.thrust*Math.min(1,.5+bl*.6)+Math.min(.4,Math.abs(f.turn)*.25)+flow*(upFall?.28:.18)+effort*(upFall?.68:.46),0,upFall?1.6:1.2);
       f.amp+=(ampGoal-f.amp)*Math.min(1,dt*4);
+      // 上行不止甩尾：整条鱼身都卷进这支行波，头胸段也要看得出在摆。
+      // 数值跟随 effort 平滑涨落，离开瀑布自然归零，四季池塘不受影响。
+      if (!Number.isFinite(f.bodySway)) f.bodySway = 0;
+      const swayGoal = upFall ? Math.min(1, .4 + effort * .75) : 0;
+      f.bodySway += (swayGoal - f.bodySway) * Math.min(1, dt * 3);
       x+=Math.cos(f.angle)*f.v*dt;y+=Math.sin(f.angle)*f.v*dt;
       if(this.habitat&&!this.isWater(x,y,this.fishMargin(f))){
         const oldX=f.x*w,oldY=f.y*h,edge=this.habitat.sample(oldX,oldY,this.edgeSample),margin=this.fishMargin(f);

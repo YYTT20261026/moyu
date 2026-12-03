@@ -50,17 +50,22 @@ test('同一片区域：顺箭头游=上行（爬行+爆发摆尾），掉头=�
     f.x = .5; f.y = .5; f.angle = angle; f.cruise = .45;
     // 锁住目标方向，避免鱼自己转弯导致判定来回切换
     f.goal = null; f.goalTime = 1e9;
-    let sum = 0, burstFrames = 0, maxAmp = 0, rateSum = 0, maxRate = 0, n = 0;
+    let sum = 0, burstFrames = 0, maxAmp = 0, rateSum = 0, maxRate = 0, maxSway = 0, head = 0, n = 0;
     for (let i = 0; i < 600; i++) {
       // 每帧把朝向钉住，只测“保持这个游向”时的行为
       f.angle = angle;
       sim.step(1 / 60);
       if (i > 60) {
         sum += f.v; rateSum += f.phaseRate; n++;
-        if (f.wfBurst > 0) { burstFrames++; maxAmp = Math.max(maxAmp, f.amp); maxRate = Math.max(maxRate, f.phaseRate); }
+        if (f.wfBurst > 0) {
+          burstFrames++; maxAmp = Math.max(maxAmp, f.amp); maxRate = Math.max(maxRate, f.phaseRate);
+          maxSway = Math.max(maxSway, f.bodySway || 0);
+          const pose = core.fishPose(f, f.size * sim.scale);
+          head = Math.max(head, Math.hypot(pose[0] - f.spine[0], pose[1] - f.spine[1]));
+        }
       }
     }
-    return { avg: sum / n, burstFrames, maxAmp, avgRate: rateSum / n, maxRate };
+    return { avg: sum / n, burstFrames, maxAmp, avgRate: rateSum / n, maxRate, maxSway, head };
   };
   const up = run(-Math.PI / 2, whole(UP));     // 朝屏幕上方 = 顺箭头
   const down = run(Math.PI / 2, whole(UP));    // 朝屏幕下方 = 逆箭头
@@ -68,6 +73,10 @@ test('同一片区域：顺箭头游=上行（爬行+爆发摆尾），掉头=�
   // 上行要慢而有力：频率压下来，幅度顶到 1.4 以上（旧版是 7Hz / 1.2，像高频抖动）。
   assert.ok(up.maxRate < 5.5, `上行摆尾频率过高：${up.maxRate.toFixed(2)}Hz`);
   assert.ok(up.maxAmp > 1.4, `上行摆幅不够大：${up.maxAmp.toFixed(2)}`);
+  // 不只是尾巴：头胸段也要被卷进行波，整条鱼身都在拧。
+  assert.ok(up.maxSway > .6, `上行全身摆动系数过低：${up.maxSway.toFixed(2)}`);
+  assert.ok(up.head > 2.5, `头部横向摆幅过小：${up.head.toFixed(1)}px`);
+  assert.equal(down.maxSway, 0, '下行不应全身摆动');
   assert.equal(down.burstFrames, 0, '下行不摆尾爆发');
   assert.ok(down.avg > up.avg * 1.3, `下行应明显快于上行爬行 ${down.avg} vs ${up.avg}`);
 });
