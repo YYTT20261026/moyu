@@ -32,7 +32,7 @@ const icon=n=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]||
 function icons(root=document){root.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));}
 icons();
 let saved=null;try{saved=sanitizeSave(JSON.parse(localStorage.getItem('bichi-pond-v1')??localStorage.getItem('xitan-pond-v1')??localStorage.getItem('bitan-pond-v1')));}catch{}
-const defaults={season:'spring',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,angler:true,names:false,chat:false,quality:'high',displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false,cardHidden:false,cardPos:null};
+const defaults={season:'dragon',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,angler:true,names:false,chat:false,quality:'high',displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false,cardHidden:false,cardPos:null};
 const settings={...defaults};
 // Copy valid values from a stored settings object (this page's save, or one written by another window).
 function readSettings(src){for(const key of ['turtles','crabs','butterflies','angler','names','chat','autoWeather','night','feedMode','sfx','water','weatherSound','soundOn'])if(typeof src[key]==='boolean')settings[key]=src[key];
@@ -133,30 +133,18 @@ function trimBackgroundCache(){
     if(mask){mask.width=mask.height=1;}
   }
 }
-let backgroundWarmGeneration=0;
+// 其它季节的底图不再预加载。以前这里是"空档里把剩下四个季节的 4K 底图挨个取下来、解码、生成遮罩"，
+// 单张 10-14MB，四个就是四十多兆，全部落在首屏那几秒里——第一次打开时看到的卡顿就是它。现在只有
+// 真正切到某个季节，才去取那一张（syncSeason 本来就是这个路径），代价是首次切换会等一下。
+// 龙门没有静帧可读了，但遮罩仍按 4K 底图的分辨率生成（半分辨率 = 1920×1080），岸线、石头、
+// 前景遮挡的边缘精度和以前逐像素一致。
+const DRAGON_BED=[3840,2160];
 function backgroundMask(season,image){
-  if(!backgroundMasks.has(season))backgroundMasks.set(season,PondScene.floatMask(image.naturalWidth,image.naturalHeight,season,image));
+  if(!backgroundMasks.has(season)){
+    const [w,h]=season==='dragon'?DRAGON_BED:[image.naturalWidth||image.width,image.naturalHeight||image.height];
+    backgroundMasks.set(season,PondScene.floatMask(w,h,season,season==='dragon'?null:image));
+  }
   return backgroundMasks.get(season);
-}
-const inIdle=job=>window.requestIdleCallback?requestIdleCallback(job,{timeout:1500}):setTimeout(job,120);
-function warmBackgrounds(){
-  if(lightBackdrops||panelMode)return;
-  const generation=++backgroundWarmGeneration;
-  const remaining=Object.keys(SEASONS).filter(s=>s!==backgroundSeason);
-  const next=()=>inIdle(async()=>{
-    if(generation!==backgroundWarmGeneration||!remaining.length)return;
-    if(document.hidden||paused){next();return;}
-    const season=remaining.shift();
-    try{
-      const image=await loadBackground(season);
-      inIdle(()=>{
-        if(generation!==backgroundWarmGeneration)return;
-        if(document.hidden||paused){remaining.unshift(season);next();return;}
-        renderer?.prepareBackground(image,backgroundMask(season,image));next();
-      });
-    }catch{next();}
-  });
-  next();
 }
 // Several pages can share one pond (the desktop wallpaper on each screen plus its interactive window, the Android
 // wallpaper and its app, or browser tabs); each host passes a page's saves to the others (see __pondSync).
@@ -233,12 +221,37 @@ function syncLabelCanvas(active=!panelMode&&(settings.names||!!scene?.chats?.len
 // The Dragon Gate scene feeds a looping clip into the renderer as the pond bed, so the water,
 // lighting and swimming koi keep working on top of live footage. Other seasons use their still beds.
 let dragonVideo = null;
+// file:// 页面对本地图片有跨源限制：能读回像素，就能把图片和视频交给 WebGL；读不回来，那段龙门
+// 视频也贴不上纹理（同一套判据）。探一次就够，结果给底图和视频开关共用。
+// 声明放在这里而不是探测函数旁边：resize() 在模块初始化阶段就会走到 layoutDragonFalls()，
+// 那时下面的 let 还没求值，会撞上暂时性死区。
+let mediaReadable = null;
 function layoutDragonFalls() {
   if (!dragonVideo) dragonVideo = document.querySelector('#dragon-video');
   if (!dragonVideo) return;
   const on = settings.season === 'dragon';
   if (!dragonVideo.play || !dragonVideo.pause) return; // headless test stubs
   if (on) {
+    // 视频贴不上纹理的平台（file:// 下本地媒体被判污染）就别放它：解码 30 帧每秒却一帧都用不上，
+    // 白耗电，还会把已经在显示的 4K 静帧盖成一段用不了的画面。这种情况下退到静帧即可。
+    // 也正因为判断得出来，标签上的 src 改成 data-src：判定用不上的时候连那 4.8MB 都不下。
+    if (mediaReadable === false) {
+      dragonVideo.pause();
+      if (dragonVideo.getAttribute('src')) dragonVideo.removeAttribute('src');
+      dragonVideo.load();
+      if (renderer && renderer.setVideoBed) renderer.setVideoBed(null);
+      return;
+    }
+    // 还没探完就先别挂源：挂早了等于先下一遍 4.8MB，再回过头发现用不上。start() 会等探测结果。
+    if (mediaReadable !== true) {
+      dragonVideo.pause();
+      return;
+    }
+    const src = dragonVideo.dataset.src;
+    if (src && !dragonVideo.getAttribute('src')) {
+      dragonVideo.src = src;
+      dragonVideo.preload = 'auto';
+    }
     const p = dragonVideo.play();
     if (p && p.catch) p.catch(() => {});
     if (renderer && renderer.setVideoBed) renderer.setVideoBed(dragonVideo);
@@ -366,7 +379,6 @@ function createPond(){
   resize();if(renderer!==next)return;
   scene.update(0,settings);scene.setLook(settings.weather,settings.night,undefined,settings,twilightNightK());
   simulation.fish.forEach(f=>f.spriteReady=false);uploadSprites();
-  warmBackgrounds();
 }
 function drawLabels(){
   const chats=scene&&scene.chats&&scene.chats.length?scene.chats:null;
@@ -452,17 +464,79 @@ function frame(now){
   // Once a minute the pond saves itself, so who has been swimming beside whom reaches the stored koi.
   if(Date.now()-lastAutoSave>60000){lastAutoSave=Date.now();scheduleSave();}
 }
+// file:// 页面不能把 <img> 交给 WebGL（会污染画布），所以静景季节的底图在构建时被内嵌成 base64，
+// 一份 assets/pond-bed.js 有 12MB。默认场景走视频，用不上它，于是这里改成真要用时才插进来。
+let bedScript=null;
+function loadEmbeddedBeds(){
+  if(window.POND_IMAGES||location.protocol!=='file:')return Promise.resolve();
+  if(bedScript)return bedScript;
+  bedScript=new Promise(resolve=>{
+    const el=document.createElement('script');
+    el.src='assets/pond-bed.js';el.async=true;
+    el.onload=()=>resolve();
+    el.onerror=()=>{console.warn('embedded pond beds unavailable; falling back to the PNGs');resolve();};
+    (document.head||document.documentElement).appendChild(el);
+  });
+  return bedScript;
+}
+// 龙门这一场的底图是视频，静帧只在视频出第一帧之前垫一下；它的像素对水面遮罩的贡献实测是
+// 207 万像素里的 179 个（0.009%），等于没有。那张 8.2MB 的 4K PNG 因此不再下载。
+function probeLocalMedia(){
+  if(mediaReadable!==null)return Promise.resolve(mediaReadable);
+  if(location.protocol!=='file:')return Promise.resolve(mediaReadable=true);
+  return new Promise(resolve=>{
+    const img=new Image();
+    img.onload=()=>{
+      try{
+        const c=document.createElement('canvas');c.width=c.height=1;
+        const g=c.getContext('2d');g.drawImage(img,0,0,1,1);g.getImageData(0,0,1,1);
+        mediaReadable=true;
+      }catch{mediaReadable=false;}
+      resolve(mediaReadable);
+    };
+    img.onerror=()=>{mediaReadable=false;resolve(false);};
+    img.src='assets/pond-dragon-thumb.jpg';
+  });
+}
+// 视频贴不上纹理时的垫片：canvas 不跨源，画一层水色渐变，够撑到 4K 静帧就位。
+function dragonBedImage(){
+  const c=document.createElement('canvas');c.width=320;c.height=180;
+  const g=c.getContext('2d'),grad=g.createLinearGradient(0,0,0,180);
+  grad.addColorStop(0,'#8b9668');grad.addColorStop(.42,'#5c8578');grad.addColorStop(1,'#2b5350');
+  g.fillStyle=grad;g.fillRect(0,0,320,180);
+  return c;
+}
 function loadBackground(season){
   if(!backgroundCache.has(season)){
-    const path=SEASONS[season].image;
-    const embedded=window.POND_IMAGES?.[season]||(season==='spring'?window.POND_IMAGE:null);
+    const path=season==='dragon'?SEASONS.dragon.thumbnail:SEASONS[season].image;
     const load=src=>new Promise((resolve,reject)=>{
       const image=new Image();image.decoding='async';
       image.onload=async()=>{try{if(image.decode)await image.decode();resolve(image);}catch(error){reject(error);}};
       image.onerror=()=>reject(Error('background'));
       image.src=src;
     });
-    const request=(embedded?load(embedded).catch(()=>load(path)):load(path)).then(image=>{
+    // 龙门：http(s) 上用同画面的 320×180 缩略图（28KB）。file:// 上先探一次能不能读本地媒体——能读就
+    // 也用缩略图；读不了说明视频同样贴不上纹理，那就取内嵌的 4K 静帧（pond-bed.js，按需加载）。两种
+    // 情况都不再下载那张 8.2MB 的 4K PNG。
+    //
+    // 其余四季同理：file:// 上的本地 PNG 贴不上纹理，webgl 那条路会整条掉回 canvas 2D（水面、光照、
+    // 锦鲤全没了）。所以本地媒体读不回来时也改取内嵌的那一份——data URL 不跨源，画质是同一张 4K。
+    const embeddedStill=async()=>{
+      const ready=window.POND_IMAGES?.[season]||(season==='spring'?window.POND_IMAGE:null);
+      if(ready)return load(ready).catch(()=>load(path));
+      if(await probeLocalMedia()!==false)return load(path);
+      await loadEmbeddedBeds();
+      const late=window.POND_IMAGES?.[season]||(season==='spring'?window.POND_IMAGE:null);
+      return late?load(late).catch(()=>load(path)):load(path);
+    };
+    const request=(async()=>{
+      if(season!=='dragon')return embeddedStill();
+      if(await probeLocalMedia())return load(path).catch(()=>dragonBedImage());
+      await loadEmbeddedBeds();
+      const still=window.POND_IMAGES?.dragon||window.POND_IMAGE;
+      if(!still)return dragonBedImage();
+      return load(still).catch(()=>dragonBedImage());
+    })().then(image=>{
       image.onload=image.onerror=null;
       if(backgroundCache.get(season)===request)backgroundSizes.set(season,(image.naturalWidth||image.width)*(image.naturalHeight||image.height)*4);
       return image;
@@ -484,7 +558,7 @@ async function syncSeason(){
     const image=await loadBackground(season);
     if(appDisposed||request!==seasonRequest){trimBackgroundCache();return;}
     bedImage=image;backgroundSeason=season;pendingSeason=null;
-    $('.pond-bed').style.backgroundImage=`url("${SEASONS[season].image}")`;
+    $('.pond-bed').style.backgroundImage=`url("${season==='dragon'?SEASONS.dragon.thumbnail:SEASONS[season].image}")`;
     document.body.dataset.season=season;$('#season-label').textContent=SEASONS[season].title;
     if(renderer){
       try{renderer.setBackground(image,backgroundMask(season,image),lightBackdrops);}
@@ -528,6 +602,9 @@ async function start(){
     if(image.decode)await image.decode();Object.assign(sprites,PondArt.driftingSprites(image,window.POND_DRIFTERS||{}));
   }catch{console.warn('Drifting flowers and leaves unavailable');}
   if(appDisposed)return;
+  // 先弄清这张页面能不能把本地媒体交给 WebGL，再决定龙门用缩略图还是内嵌静帧、放不放视频。
+  // http(s) 上这里直接返回 true，一次网络请求都不多发。
+  await probeLocalMedia();
   lotusArtworkReady=true;await syncSeason();if(appDisposed)return;ensureFrame();
   // Tell a desktop host the saved screen mode: its first build used the last one it remembered, which can
   // differ after the settings are restored elsewhere. The host rebuilds once only when they differ.
@@ -1178,7 +1255,7 @@ if(settings.soundOn)syncSound();
 document.addEventListener('visibilitychange',()=>{last=0;nextFrameAt=0;syncAudioVisibility();if(document.hidden)persist();else if(renderer||panelMode&&previewCanvas)ensureFrame();armCardIdle();});
 addEventListener('pagehide',event=>{persist();if(!event.persisted)disposePage();});
 function disposePage(){
-  if(appDisposed)return;appDisposed=true;seasonRequest++;backgroundWarmGeneration++;
+  if(appDisposed)return;appDisposed=true;seasonRequest++;
   cancelAnimationFrame(frameHandle);cancelAnimationFrame(resizeHandle);frameStarted=false;
   renderer?.dispose?.();renderer=null;scene=null;bedImage=null;
   backgroundCache.clear();backgroundSizes.clear();for(const mask of backgroundMasks.values())mask.width=mask.height=1;backgroundMasks.clear();

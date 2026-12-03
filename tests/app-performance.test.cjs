@@ -48,7 +48,7 @@ test('标签画布按需保留原DPR，同尺寸resize不重设尺寸，关闭�
 test('Windows季节CPU预算淘汰旧季并保护当前/在途季，未启用预算的平台不受影响',()=>{
   const c={budgetBackdrops:true,BACKGROUND_BUDGET:64*1024*1024,backgroundCache:new Map(),backgroundSizes:new Map(),backgroundMasks:new Map(),backgroundSeason:'summer',pendingSeason:null};
   for(const s of ['spring','summer','autumn']){c.backgroundCache.set(s,Promise.resolve());c.backgroundSizes.set(s,3840*2160*4);c.backgroundMasks.set(s,{width:1920,height:1080});}
-  vm.runInNewContext(section('function trimBackgroundCache(', 'let backgroundWarmGeneration'),c);c.trimBackgroundCache();
+  vm.runInNewContext(section('function trimBackgroundCache(', 'function backgroundMask('),c);c.trimBackgroundCache();
   assert.deepEqual([...c.backgroundCache.keys()],['summer']);assert.deepEqual([...c.backgroundMasks.keys()],['summer']);
   c.backgroundCache.set('winter',Promise.resolve());c.backgroundSizes.set('winter',3840*2160*4);c.pendingSeason='winter';c.trimBackgroundCache();assert.equal(c.backgroundCache.size,2);
   c.budgetBackdrops=false;c.backgroundCache.set('spring',Promise.resolve());c.trimBackgroundCache();assert.equal(c.backgroundCache.size,3);

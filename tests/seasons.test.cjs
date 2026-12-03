@@ -30,7 +30,13 @@ test('4K 底图只在 file:// 页面内嵌为 JPEG q90，http(s) 直接加载无
   assert.ok(!('POND_IMAGES' in context.window),'启动即解析的 pond-data.js 不再夹杂底图');
   assert.ok(fs.statSync(require.resolve('../assets/pond-data.js')).size<4e6,'pond-data.js 只保留荷花与花叶');
   const index=fs.readFileSync(require.resolve('../index.html'),'utf8');
-  assert.ok(index.includes("location.protocol==='file:'")&&index.includes('assets/pond-bed.js'),'内嵌底图按协议按需加载');
+  const appSrc=fs.readFileSync(require.resolve('../app.js'),'utf8');
+  // 这份 12MB 的 base64 只在"真的切到某个静景季节、并且是 file:// 页面"时才需要。以前它在 index.html
+  // 里靠 document.write 无条件随页面一起下载，默认场景是龙门视频时等于白取十二兆。现在由 app.js 在
+  // 需要时插一个 <script> 进来，index.html 里不该再出现它。
+  assert.ok(!index.includes('assets/pond-bed.js'),'内嵌底图不应再随页面一起下载');
+  assert.match(appSrc,/location\.protocol!=='file:'\)return Promise\.resolve\(\)/,'内嵌底图只在 file:// 页面上补取');
+  assert.match(appSrc,/el\.src='assets\/pond-bed\.js'/,'按需注入 pond-bed.js');
   const jpegSize=buf=>{
     for(let i=2;i+8<buf.length;){
       if(buf[i]!==0xFF){i++;continue;}

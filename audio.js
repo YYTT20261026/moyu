@@ -16,6 +16,21 @@
     // Retired sounds cannot be restored by an old save or a second window.
     settings.waterType = 'lapping'; settings.music = 'off'; settings.musicVol = 0;
   }
+  // 把 assets/audio-data.js 插进来（只插一次）。取不到就让上面的解码全部落到本地合成音，不影响任何行为。
+  let recordingsScript = null;
+  function loadRecordingsScript() {
+    if (root.POND_AUDIO || /[?&]mode=panel\b/.test(location.search)) return Promise.resolve();
+    if (recordingsScript) return recordingsScript;
+    recordingsScript = new Promise(resolve => {
+      const el = document.createElement('script');
+      el.src = 'assets/audio-data.js';
+      el.async = true;
+      el.onload = () => resolve();
+      el.onerror = () => { console.warn('Pond field recordings unavailable; using the synthesised ambience.'); resolve(); };
+      (document.head || document.documentElement).appendChild(el);
+    });
+    return recordingsScript;
+  }
   const SEASON_SOUNDS = {
     spring: { wind: .40, insects: .20, birds: [9, 18] },
     summer: { wind: .30, insects: .55, birds: [14, 26] },
@@ -150,10 +165,12 @@
     }
     prepareRecordings() {
       if (this.recordingsReady) return this.recordingsReady;
-      this.recordingsReady = Promise.allSettled(Object.entries(root.POND_AUDIO || {}).map(async ([name, encoded]) => {
+      // 素材是 3.6MB 的内嵌 base64，默认场景下首屏根本用不到，所以它不再随页面一起下载。第一次真
+      // 要出声时才去取：面板窗口没有声音，直接跳过。
+      this.recordingsReady = loadRecordingsScript().then(() => Promise.allSettled(Object.entries(root.POND_AUDIO || {}).map(async ([name, encoded]) => {
         const binary = atob(encoded), bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
         this.recordings[name] = await this.context.decodeAudioData(bytes.buffer);
-      })).then(results => {
+      }))).then(results => {
         if (results.some(r => r.status === 'rejected')) console.warn('Some pond field recordings could not be decoded; using the local fallback.');
         if (Object.keys(this.recordings).length) console.info(`[pond audio] field recordings ready: ${Object.keys(this.recordings).join(', ')}`);
         if (this.active) this.refresh();

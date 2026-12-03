@@ -276,11 +276,19 @@ test('手机与动态壁纸：换季只保留当前一季的底图纹理，切�
   assert.equal(calls.filter(c=>c[0]==='deleteTexture').length,0);
 });
 
-test('手机与动态壁纸不预上传四季底图，桌面仍按空闲预热；池塘画布的触摸不落到页面手势',()=>{
+test('四季底图不再预热：只有切过去的那一季才取，默认场景是龙门视频；画布的触摸不落到页面手势',()=>{
   const app=fs.readFileSync(require.resolve('../app.js'),'utf8');
   assert.match(app,/const lightBackdrops=wallpaperMode\|\|cornerMode\|\|matchMedia\('\(pointer: coarse\)'\)\.matches/);
-  assert.match(app,/function warmBackgrounds\(\)\{\s*if\(lightBackdrops\|\|panelMode\)return;/);
+  // 曾经在空闲里把剩下四个季节挨个取下、解码、建遮罩：单张 4K 十兆上下，全砸在首屏那几秒里。
+  // 现在没有预热路径了，底图只在 syncSeason 真正切到那一季时才取。
+  assert.ok(!/warmBackgrounds/.test(app),'不应再有预热函数');
+  assert.equal((app.match(/loadBackground\(/g)||[]).length,2,'loadBackground 只应有定义与 syncSeason 里那一次调用');
+  assert.match(app,/const image=await loadBackground\(season\)/);
+  assert.match(app,/const defaults=\{season:'dragon'/);
   assert.match(app,/setBackground\(image,backgroundMask\(season,image\),lightBackdrops\)/);
   const css=fs.readFileSync(require.resolve('../style.css'),'utf8');
   assert.match(css,/#world\{touch-action:none(;|\})/);
+  // 首帧之前那块占位也不能再指着 4K 底图，否则每次打开都要白下一张十兆的图。
+  const bed=css.match(/\.pond-bed\{background:([^;}]*)/);
+  assert.ok(bed&&!/url\(/.test(bed[1]),'占位底图不应再引用 4K 底图');
 });

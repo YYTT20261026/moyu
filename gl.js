@@ -772,7 +772,14 @@ void main(){
     function render(time, dt, env) {
       if (disposed) return false;
       const frame = bedFrame();
-      if (frame && !lost) {
+      // 视频是 24–30 帧每秒，这条循环是 60 帧每秒：其中一半以上是同一张画面，重复做一次 drawImage
+      // 加一次整张纹理上传，纯属白烧电。currentTime 没变就跳过；正在做两次循环的溶解时，mix 变了
+      // 画面确实不同，那种帧照常重画。
+      const stampNow = frame && state.xf && state.xf.cur === frame
+        ? frame.currentTime + '|' + Math.round((state.xf.mix || 0) * 255)
+        : frame && frame.currentTime;
+      if (frame && !lost && stampNow !== state.bedStamp) {
+        state.bedStamp = stampNow;
         // Downsample + LINEAR only: a 720p mipmap rebuild every frame was stalling the GPU.
         const vc = state.videoCanvas || (state.videoCanvas = document.createElement('canvas'));
         if (vc.width !== 960) { vc.width = 960; vc.height = 540; }
@@ -917,7 +924,7 @@ void main(){
       kind: 'webgl2', ripples: !!floatRT, sprites, resize, imageToScreen, setFish, render, prepareBackground, dispose,
       setBackground(image, mask, keepOnly = false) {
         prepareBackground(image,mask);if(lost)return;
-        bedImage=image;
+        bedImage=image;state.bedStamp=null;
         const cached=backgrounds.get(image);bedTex=cached.bed;floatTex=cached.mask;
         // keepOnly: a phone or the live wallpaper keeps just the season on screen ('lightBackdrops' in app.js).
         // The other beds and masks are several hundred MB of textures; a visited season would otherwise stay
@@ -935,7 +942,7 @@ void main(){
       setVideoBed(video) {
         // A new clip (or leaving the scene) restarts the dissolve bookkeeping: the twin is only useful
         // while the same file is on screen.
-        state.videoBed = video || null; state.xf = null;
+        state.videoBed = video || null; state.xf = null; state.bedStamp = null;
         if (state.twin) { try { if (!video) { state.twin.pause(); } } catch (error) { /* nothing to pause */ } }
       },
       // A pellet, a finger or a fish's wake touches the near water or the far water; the ring it starts is

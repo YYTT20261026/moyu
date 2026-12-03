@@ -19,13 +19,11 @@
   <script src="art.js" defer></script>
   <script src="gl.js" defer></script>
   <script src="scene.js" defer></script>
-  <script>/* Same for the recordings: a panel has no sound of its own. */
-    if(!/[?&]mode=panel\b/.test(location.search))document.write('<script src="assets/audio-data.js" defer><\/script>');</script>
   <script src="audio.js" defer></script>
   <script>/* The panel window shows a panel only, so its artwork is skipped: it makes the first tap open sooner. */
-    if(!/[?&]mode=panel\b/.test(location.search))document.write('<script src="assets/pond-data.js" defer><\/script>');
-    /* file:// pages cannot upload an <img> to WebGL, so they take the inlined 4K PNG beds; http(s) loads the PNGs. */
-    if(location.protocol==='file:'&&!/[?&]mode=panel\b/.test(location.search))document.write('<script src="assets/pond-bed.js" defer><\/script>');</script>
+    if(!/[?&]mode=panel\b/.test(location.search))document.write('<script src="assets/pond-data.js" defer><\/script>');</script>
+  <!-- 声音素材（3.6MB）和内嵌 4K 底图（12MB，仅 file:// 需要）都不再随页面一起下载：默认场景是龙门
+       视频，这两样在首屏一无所用。真正要用时由 audio.js / app.js 自己插一个 <script> 进来。 -->
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -34,9 +32,11 @@
     <div class="water-tint" aria-hidden="true"></div>
     <canvas id="world" tabindex="0" aria-label="交互池塘：点击水面投喂锦鲤，按空格在中央投喂"></canvas>
     <!-- The Dragon Gate scene runs on this looping clip: it is uploaded as the pond bed every frame,
-         so the water, lighting and swimming koi all keep working on top of live footage. -->
-    <video id="dragon-video" class="dragon-video" muted loop playsinline preload="metadata"
-           src="assets/dragon-scene.mp4" aria-hidden="true"></video>
+         so the water, lighting and swimming koi all keep working on top of live footage.
+         src 由 app.js 在确认这张媒体贴得上纹理之后才挂上（data-src）；file:// 页面的本地视频会被判跨源，
+         干脆一个字节都不下。 -->
+    <video id="dragon-video" class="dragon-video" muted loop playsinline preload="none"
+           data-src="assets/dragon-scene.mp4" aria-hidden="true"></video>
     <div class="vignette" aria-hidden="true"></div>
     <canvas id="labels" aria-hidden="true"></canvas>
     <aside class="weather-card ui" aria-label="池塘显示与控制">

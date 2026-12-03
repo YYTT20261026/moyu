@@ -138,12 +138,24 @@
     if (image) {
       const canopy = document.createElement('canvas');canopy.width=c.width;canopy.height=c.height;
       const cc = canopy.getContext('2d', { willReadFrequently: true });
+      // 树冠只从这张画的一块角上取色（CANOPIES 那个多边形），底下再拿同一个多边形裁一刀。以前是整张
+      // 2560×1440 逐像素算一遍 alpha，四个通道、每个像素五次 smoothstep——三百七十万像素，单这一项
+      // 就是半秒的主线程停顿，全落在首屏那几秒里。只处理多边形自己的外接矩形，结果逐像素相同。
+      const poly = CANOPIES[season] || CANOPIES.spring;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [u, v] of poly) {
+        x0 = Math.min(x0, u); y0 = Math.min(y0, v); x1 = Math.max(x1, u); y1 = Math.max(y1, v);
+      }
+      // 多留一像素给抗锯齿的边缘：多边形自己那一刀会把外边切掉，但取样框不能贴着轮廓卡。
+      const bx = Math.max(0, Math.floor(x0 * c.width) - 1), by = Math.max(0, Math.floor(y0 * c.height) - 1);
+      const bw = Math.min(c.width - bx, Math.ceil((x1 - x0) * c.width) + 2);
+      const bh = Math.min(c.height - by, Math.ceil((y1 - y0) * c.height) + 2);
       let pixels;
       try {
         cc.drawImage(image,0,0,c.width,c.height);
-        pixels=cc.getImageData(0,0,c.width,c.height);
+        pixels=cc.getImageData(bx,by,bw,bh);
       } catch (error) {
-        // A host that disallows image readback must not break season switching or stop prewarming.
+        // A host that disallows image readback must not break season switching.
         console.warn('Canopy pixels unavailable; preserving the shoreline mask',error);
         return c;
       }
@@ -152,8 +164,8 @@
         const alpha=canopyAlpha(data[i],data[i+1],data[i+2],season);
         data[i]=255;data[i+1]=data[i+2]=0;data[i+3]=Math.round(alpha*255);
       }
-      cc.putImageData(pixels,0,0);
-      ctx.save();path(CANOPIES[season]||CANOPIES.spring);ctx.clip();
+      cc.putImageData(pixels,bx,by);
+      ctx.save();path(poly);ctx.clip();
       // Red alone: branches do not touch the water, so no lotus wet line or contact shadow.
       ctx.drawImage(canopy,0,0);ctx.restore();
     }
