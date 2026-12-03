@@ -97,8 +97,13 @@
     // 硬切会让焦散、干岸的模糊/压暗和涟漪的边界沿着一条可见的折线突然停住。
     // 红底是不透明的，所以糊出来的半透明边缘落上去就是「暗红」，red 通道平滑地从 0 爬到 255；
     // 着色器只读 .r，这样不用改任何 shader 就能拿到渐变。不支持 canvas filter 时退化成硬边。
-    const feather = ctx.filter !== undefined ? Math.max(2, Math.round(c.width * .003)) : 0;
-    if (feather) ctx.filter = `blur(${feather}px)`;
+    // 2 屏幕像素的羽化：水岸、石头和前景遮挡统一用同一个软化量。
+    // 标注轮廓和画出来的边缘总有 1-2px 出入，硬切会让焦散、干岸的压暗和涟漪沿着一条可见的折线
+    // 突然停住，鱼从石头/柱子后面过时也是被一刀切断。掩膜是按半分辨率采样的，所以这里把 2px
+    // 折算成掩膜像素（2 × 掩膜宽 / 屏幕宽），下限 1 像素——再小就等于没糊。
+    const feather = ctx.filter !== undefined ? Math.max(1, Math.round(2 * c.width / width)) : 0;
+    const soft = feather ? `blur(${feather}px)` : 'none';
+    if (feather) ctx.filter = soft;
     ctx.fillStyle='rgb(0,0,0)';
     for(const w of (map.waters||[map.water])){path(w);ctx.fill();}
     if (feather) ctx.filter='none';
@@ -114,10 +119,14 @@
       for(const w of (map.waters||[map.water])){path(w);ctx.fill();}
       ctx.restore();
     }
-    // 石头和遮挡画在水之后：它们是硬边物体，焦散就该停在石头上。
-    // 前景结构（龙门柱子、石拱）也在这个掩膜里，锦鲤、乌龟、鱼食从后面过就会被压暗糊掉。
+    // 石头和遮挡画在水之后：它们是硬边物体，焦散就该停在石头上，但停得太硬就是一圈刀口。
+    // 用同一条羽化量，石头边缘的焦散/暗部/涟漪会在这 2px 里淡进去，锦鲤从柱子后面过也不会
+    // 被齐边裁断。前景结构（龙门柱子、石拱）也在这个掩膜里，锦鲤、乌龟、鱼食从后面过就会被
+    // 压暗糊掉。
+    if (feather) ctx.filter = soft;
     ctx.fillStyle='rgb(255,0,0)';
     for(const rock of [...(map.rocks||[]),...(map.occluders||[])]){path(rock);ctx.fill();}
+    if (feather) ctx.filter='none';
     for (const f of defs) {
       // Rocks belong to the traced bank/rock polygons above. Their weather-effect
       // ellipses are only drawing bounds, not extra patches of dry land.

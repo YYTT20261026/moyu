@@ -17,9 +17,10 @@ function dragonPond(seed = 11, count = 24) {
 }
 
 // Flood-fill the swimmable water at a koi's full body margin; every pool must belong to ONE component.
-// cell 必须细于通道本身：龙门上潭沿瀑布下沿有一条一步之宽的 ledge，真正可游的宽度只有几像素，
-// 16px 的格子会整条漏掉它，于是把连通的水体误判成两块孤岛（实测容量 20.1 > 需求 17.6）。
-function waterComponents(hab, w, h, margin, cell = 8) {
+// cell 必须细于通道本身：龙门上潭沿瀑布下沿有一条一步之宽的 ledge，实测水道约 56 设计像素宽，
+// 扣掉最大鱼的两侧身距后只剩 ~4.6 屏幕像素可游。16px 的格子把整条通道漏掉，8px 也只勉强碰到，
+// 于是把连通的水体误判成两块孤岛。格子取 4px 才真正量到"这条缝到底通不通"。
+function waterComponents(hab, w, h, margin, cell = 4) {
   const W = Math.ceil(w / cell) + 1, H = Math.ceil(h / cell) + 1;
   const grid = new Uint8Array(W * H);
   for (let j = 0; j < H; j++) for (let i = 0; i < W; i++)

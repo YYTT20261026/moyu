@@ -159,10 +159,10 @@
       const map = {
       // 由标注器导出，可直接替换 core.js 中 dragon 的 map 字面量
       waters: [
-        [[2321,1070],[2260,977],[2218,950],[2267,901],[2165,878],[2118,859],[2131,840],[2088,822],[2017,809],[1973,792],[1951,764],[2011,643],[2060,614],[2119,611],[2113,567],[2062,548],[2065,519],[2014,505],[1949,510],[1924,419],[1588,335],[1141,367],[1139,384],[1089,393],[1085,406],[1029,413],[1020,434],[1278,526],[1286,557],[1190,606],[1210,632],[1178,650],[1096,742],[1039,743],[954,743],[923,728],[922,713],[897,714],[844,713],[825,702],[836,686],[641,600],[490,501],[456,535],[436,563],[424,606],[421,628],[444,652],[449,708],[496,741],[499,764],[425,773],[410,785],[422,834],[414,855],[358,875],[225,886],[202,905],[116,912],[84,906],[66,925],[0,932],[0,1438],[2139,1440],[2136,1428],[2073,1412],[2052,1383],[1985,1355],[2025,1228]]
+        [[2321,1070],[2260,977],[2218,950],[2267,901],[2165,878],[2118,859],[2131,840],[2088,822],[2017,809],[1973,792],[1951,764],[2011,643],[2060,614],[2119,611],[2113,567],[2062,548],[2065,519],[2014,505],[1949,510],[1924,419],[1588,335],[1141,367],[1139,384],[1089,393],[1085,406],[1029,413],[1020,434],[1278,526],[1286,557],[1184,578],[1201,603],[1164,626],[1096,742],[1039,743],[954,743],[923,728],[922,713],[897,714],[844,713],[825,702],[836,686],[641,600],[490,501],[456,535],[436,563],[424,606],[421,628],[444,652],[449,708],[496,741],[499,764],[425,773],[410,785],[422,834],[414,855],[358,875],[225,886],[202,905],[116,912],[84,906],[66,925],[0,932],[0,1438],[2139,1440],[2136,1428],[2073,1412],[2052,1383],[1985,1355],[2025,1228]]
       ],
       rocks: [
-        [[1718,500],[1605,552],[1602,566],[1586,560],[1578,579],[1498,610],[1407,628],[1354,641],[1325,661],[1307,699],[1316,749],[1301,752],[1265,787],[1254,826],[1312,843],[1291,868],[1310,881],[1346,886],[1400,885],[1413,887],[1414,898],[1405,928],[1384,936],[1354,949],[1332,970],[1331,988],[1370,1007],[1417,1015],[1403,1039],[1426,1059],[1479,1074],[1467,1101],[1492,1120],[1545,1125],[1587,1118],[1595,1136],[1634,1155],[1692,1156],[1688,1174],[1706,1192],[1805,1230],[1842,1259],[1933,1140],[2019,1109],[1981,990],[1979,972],[1936,957],[1915,944],[1876,941],[1870,923],[1819,905],[1746,882],[1691,856],[1633,807],[1656,795],[1654,777],[1684,775],[1709,763],[1705,750],[1729,746],[1782,740],[1857,720],[1899,632],[1925,611],[1923,594],[1904,576],[1875,575],[1868,544],[1849,513],[1799,486],[1848,462],[1806,450]],
+        [[1718,463],[1605,515],[1602,537],[1586,543],[1578,579],[1498,610],[1407,628],[1354,641],[1325,661],[1307,699],[1316,749],[1301,752],[1265,787],[1254,826],[1312,843],[1291,868],[1310,881],[1346,886],[1400,885],[1413,887],[1414,898],[1405,928],[1384,936],[1354,949],[1332,970],[1331,988],[1370,1007],[1417,1015],[1403,1039],[1426,1059],[1479,1074],[1467,1101],[1492,1120],[1545,1125],[1587,1118],[1595,1136],[1634,1155],[1692,1156],[1688,1174],[1706,1192],[1805,1230],[1842,1259],[1933,1140],[2019,1109],[1981,990],[1979,972],[1936,957],[1915,944],[1876,941],[1870,923],[1819,905],[1746,882],[1691,856],[1633,807],[1656,795],[1654,777],[1684,775],[1709,763],[1705,750],[1729,746],[1782,740],[1857,720],[1899,632],[1925,611],[1923,594],[1904,576],[1875,575],[1868,544],[1849,513],[1779,488],[1844,465],[1787,444]],
         [[1428,539],[1363,511],[1321,495],[1333,471],[1360,453],[1394,447],[1404,438],[1426,436],[1494,428],[1564,425],[1582,410],[1607,412],[1625,423],[1583,424],[1598,437],[1605,459],[1557,465],[1555,474],[1522,479],[1523,498],[1497,497],[1486,506],[1462,534],[1442,542]]
       ],
       nav: {
@@ -202,12 +202,12 @@
       occluders: [
         [[1438,322],[1501,305],[1490,472],[1429,486],[1435,372]],
         [[1640,332],[1710,334],[1702,523],[1631,568],[1633,449],[1636,391]],
-        [[1997,965],[2111,940],[2164,946],[2210,962],[2280,1000],[2332,1058],[2343,1133],[2150,1252],[2062,1232],[2065,1199],[2063,1167],[2051,1129],[2034,1102],[2012,1078],[1980,1058],[1945,1057],[1917,1152],[1872,1201],[1830,1171],[1875,1050],[1915,1008]],
+        [[1997,965],[2047,952],[2035,938],[2059,943],[2060,929],[2072,940],[2073,949],[2080,943],[2094,939],[2112,938],[2164,946],[2211,961],[2280,1000],[2332,1058],[2343,1133],[2150,1252],[2062,1232],[2065,1199],[2063,1167],[2051,1129],[2034,1102],[2012,1078],[1980,1058],[1933,1058],[1900,1088],[1880,1149],[1872,1201],[1830,1171],[1875,1050],[1915,1008]],
         [[1579,413],[1592,400],[1614,405],[1622,415],[1625,424]],
         [[1047,444],[1060,443],[1062,448],[1080,448],[1088,452],[1089,457],[1100,453],[1112,454],[1123,458],[1135,461],[1143,478]],
         [[1166,486],[1189,483],[1194,479],[1215,480],[1229,481],[1243,491],[1260,503],[1274,517],[1275,524]],
         [[1767,717],[1782,740],[1801,792],[1798,801],[1802,819],[1809,860],[1818,905],[1653,839],[1611,791]]
-      ],
+      ]
       };
       const cvt = poly => poly.map(([x,y]) => mapPoint([x*0.8,y*0.8]));
       map.waters=map.waters.map(cvt); map.rocks=map.rocks.map(cvt); map.occluders=map.occluders.map(cvt);
@@ -215,7 +215,7 @@
       // painted narrow: with a full-body margin the koi get split into isolated basins and each one
       // swims forever in its own puddle. Slim the swimming margin on this scene only, so the whole
       // waterway is connected at swimming size and every koi can reach every pool.
-      map.fishMarginScale = .17;
+      map.fishMarginScale = .15;
       return { width: DESIGN_SPACE.width, height: DESIGN_SPACE.height, ...map };
     })(),
   };
@@ -526,24 +526,41 @@
       for(const f of this.fish){const s=f.size*this.scale; margin=Math.min(margin,this.fishMargin(f)+BODY.nose*s*.4+8);}
       return Number.isFinite(margin)?Math.max(4,margin):4;
     }
-    confineFish(f) {
+    confineFish(f, dt = 0) {
       if(!this.habitat)return;
       const L=BODY.length*f.size*this.scale;
       // A pellet right by the shore is worth leaning over the water line for; without that, a koi could
       // never quite reach food dropped near the bank — she pressed in, got pushed back, pressed in again,
       // and looked stuck. Away from food she keeps her usual clearance.
       const margin=this.fishMargin(f);
-      if(this.isWater(f.x*this.width,f.y*this.height,margin))return;
+      if(this.isWater(f.x*this.width,f.y*this.height,margin)){ f.confineHold=0; return; }
       const p=this.habitat.project(f.x*this.width,f.y*this.height,margin);
       if(p){
-        const nx=p[0]/this.width,ny=p[1]/this.height;
-        const dx=(nx-f.x)*this.width,dy=(ny-f.y)*this.height;
+        let nx=p[0]/this.width,ny=p[1]/this.height;
+        let dx=(nx-f.x)*this.width,dy=(ny-f.y)*this.height;
+        const dist=Math.hypot(dx,dy);
+        // 一次挪到 margin 上，在开阔水面是七八像素、在水道里能到二三十——一帧之内换位置就是"被推飞"。
+        // 分成几帧走完，每帧不超过她自己两帧的游距，看上去只是顺着岸边滑出去。
+        if(dt>0&&dist>0){
+          const cap=Math.max(2.5,f.v*dt*2);
+          if(dist>cap){
+            const k=cap/dist;
+            nx=f.x+dx*k/this.width; ny=f.y+dy*k/this.height;
+            dx*=k;dy*=k;
+          }
+        }
+        // 记账只做第一次：每帧都清 goal 的话，她永远攒不起一条路线，就真的停在岸边不动了
+        //（上一版"鱼被卡住"就是这么来的）。连续几帧还在纠正时只挪位置，不再动目标。
+        const again=(f.confineHold|0)>0;
+        f.confineHold=8;
         // 位移小的时候把脊柱一起平移，形状和尾摆都连续；只有真的换了地方
         //（出生点、改尺寸、传送）才重建脊柱，否则每帧重建会把尾巴打断。
         if(f.spine&&Math.hypot(dx,dy)<BODY.length*f.size*this.scale*.5){
           for(let i=0;i<f.spine.length;i+=2){f.spine[i]+=dx;f.spine[i+1]+=dy;}
         }else f.spine=null;
-        f.x=nx;f.y=ny;f.goal=null;f.navPath=null;f.foodNav=null;
+        f.x=nx;f.y=ny;
+        if(again)return;
+        f.goal=null;f.navPath=null;f.foodNav=null;
         // A small way on rather than a dead stop: with the speed at zero the tailbeat rate collapsed to the
         // idle floor, and a koi pinned against the bank looked frozen instead of easing along it.
         f.v=Math.min(f.v,L*.2);
@@ -725,7 +742,7 @@
       this.food=this.food.filter(p=>p.life>0&&!p.eaten&&this.isWater(p.x,p.y,4));
       const sdt=dt*clamp(speedFactor,.1,3);
       const neighbours=this.fish;
-      for(const f of neighbours){wake(f,this.random);this.growFish(f,dt);this.confineFish(f);}
+      for(const f of neighbours){wake(f,this.random);this.growFish(f,dt);this.confineFish(f,dt);}
       // Accelerated/low-FPS playback must still trace turns in small steps; food ageing
       // and growth above keep their real-time semantics rather than running once per substep.
       const steps=Math.max(1,Math.ceil(sdt/(1/30)));
@@ -905,7 +922,9 @@
       // so only cohesion is held back there, since that is the rule that would press her into the stone.
       const flock=!food&&f.flee<=0;
       const routed=!!(f.navPath&&f.navPath.length);
-      let avoidX=0,avoidY=0,ax=0,ay=0,cx=0,cy=0,mates=0,weight=0,block=0,contact=0,evade=0;
+      let avoidX=0,avoidY=0,ax=0,ay=0,cx=0,cy=0,mates=0,weight=0,block=0,contact=0,evade=0,giving=false;
+      // 保鲜期在邻居循环之前扣，循环里刚认下的那次才不会被当帧扣掉。
+      f.queueHold=Math.max(0,(f.queueHold||0)-dt);
       for(const o of neighbours){
         if(o===f)continue;const ox=o.x*w-x,oy=o.y*h-y,d=Math.hypot(ox,oy);if(d<1e-6)continue;
         // Elsewhere a koi may slip under or over another at a different depth; at the same depth
@@ -980,6 +999,32 @@
               if(radc<0)block=Math.max(block,-radc*k*.6);
               evade=Math.max(evade,Math.min(1,k*.7));
               contact=Math.max(contact,clamp(hit.pen/rSum,0,1));
+              if(hit.pen>rSum*.5){
+                // 一条只容得下一条鱼的水道里，两条并排的鱼横向是让不开的：两侧都是岸，上面那记侧向避让
+                // 会被岸边原样抵消，而两条都还踩着推力下限同向往前推，位置关系就原样保持下去——一贴十
+                // 几秒。能解的只有前后：让其中一条收油，另一条自然领先，几秒后成了首尾相接的一列，
+                // 横向那段重叠自己就散了。
+                //
+                // 谁收油要由两条鱼各自独立算出同一个答案，否则两条都收油就一起停死在原地。所以次序只
+                // 认一个与运行时刻无关的固定键：认了守 0.9 秒，中途换手等于换一条鱼重新卡一次。用 seed
+                // 而不是 id——id 里带着创建时刻，同一份存档跑两遍次序就可能不一样，这处水道这次让得开、
+                // 下次让不开。
+                //
+                // 只在真正窄的水道里生效。曾经按"连续深贴合超过 0.9 秒"兜底，结果是上潭挤成一团的时
+                // 候永远有一条被按住收油，八条鱼十分钟都散不开——散开靠的是每条都往外游，收油正好相反。
+                if(narrow&&f.flee<=0&&!food){
+                  // 认了就先守 0.6 秒。并排时前后只差几个像素，两条鱼互相顶撞就能把这个读数逐帧翻面，
+                  // 翻一次等于换一条重新卡一次，两边都走不出去。
+                  let give;
+                  if(f.queuePartner===o.id&&f.queueHold>0)give=f.queueGive;
+                  else{
+                    f.queuePartner=o.id;
+                    f.queueGive=f.seed!==o.seed?f.seed<o.seed:f.id<o.id;
+                    f.queueHold=.6;give=f.queueGive;
+                  }
+                  if(give)giving=true;
+                }
+              }
             }
           }
         }
@@ -1004,6 +1049,12 @@
         if(gd>L*1.5){const k=clamp((gd-L*1.5)/(L*2),0,1);cx=cx/gd*k;cy=cy/gd*k;}
         else cx=cy=0;
       } else cx=cy=0;
+      // 深贴合持续了多久。水里开阔处一两帧就分开了，连续一秒还陷在别人身体里只有一种解释：这里
+      // 根本没有横向的空间。攒够这个时间之后就不再等 `narrow` 的读数了——两条鱼并排时读出的
+      // 水道宽度可以有出入，只要一条判成不窄，上面那套排队就永远不会启动。
+      // 收油一条鱼一帧只收一次。写在邻居循环里的话，挤成一团时同一条鱼会被乘好几遍——三条深贴合
+      // 就是 0.2³，等于把"让一让"算成了原地停死，上潭那八条鱼散不开一半是这个原因。
+      if(giving)want*=.2;
       // Blocked traffic still keeps way on: a koi that stops dead in a channel jams the ones behind
       // her, so the throttle only trims speed, never halts her.
       if(block>0&&!food&&f.flee<=0)want=Math.max(want*(1-.45*block),Math.min(want,L*.45));
@@ -1145,11 +1196,16 @@
         }
         // Time-scaled drag, not a per-frame 55% penalty. Steering remains entirely
         // in f.turn so the spine and pectoral fins agree with the head's actual motion.
-        f.v*=Math.exp(-dt*.8);f.goal=null;f.navPath=null;f.rest=0;
+        f.v*=Math.exp(-dt*.8);f.rest=0;
+        // 撞岸只减速，先别丢目标。原来一帧就把 goal 清掉，于是她下一帧立刻重挑一个方向、
+        // 再撞、再清——在岸边原地打转，看上去就是卡住了。贴岸沿着滑一小会儿，实在过不去
+        //（连续半个多秒都被挡）才换目的地。
+        f.edgeHold=(f.edgeHold||0)+dt;
+        if(f.edgeHold>.6){f.goal=null;f.navPath=null;f.edgeHold=0;}
         // Blocked by the bank while chasing a pellet: let it go for a moment instead of pressing
         // into the edge again on the very next frame, which read as a stutter.
         if(food)f.foodCooldown=(f.foodNav&&!f.foodNav.direct)?.18+this.random()*.15:.5+this.random()*.4;
-      }
+      }else f.edgeHold=0;
       f.x=this.habitat?x/w:clamp(x/w,.03,.97);f.y=this.habitat?y/h:clamp(y/h,.035,.965);
       // A koi pinned against a rock barely moves even though the steering keeps asking her to go.
       // Count those frames; after a moment, drop the patrol drive, pick a fresh goal in open water
@@ -1168,7 +1224,7 @@
           if(cos*tx+sin*ty<0){tx=-tx;ty=-ty;}
           f.fleeAngle=Math.atan2(ty+e.ny*.35,tx+e.nx*.35)+(random()-.5)*.35;
         }else f.fleeAngle=Math.atan2(-e.ny,-e.nx)+(random()-.5)*1.2;
-        f.v=Math.max(f.v,narrow?L*.6:L*.45);f.spine=null;
+        f.v=Math.max(f.v,narrow?L*.6:L*.45);
       }
       f.depth+=(f.depthGoal-f.depth)*Math.min(1,dt*(food?1.2:.35));
       updateSpine(f,s,w,h);
@@ -1215,14 +1271,23 @@
         }
         // The tail can swing wide of the spine on a hard turn, so the marks run the whole body.
         if(need>2){
-          // 每帧只挪她自己这一帧游得动的距离。以前一步最多 48px，一帧就换了个地方，看上去是瞬移；
-          // 收到这个量级之后，一次擦到石头要几帧才让开，但屏幕上只是很轻地滑出去，看不出被搬动。
-          const step=Math.min(need+1,Math.max(1.2,f.v*dt*1.6),6),tx=x+nx*step,ty=y+ny*step;
-          if(this.habitat.rockDepth(tx,ty,rock).depth<=0){
+          // 轻微擦碰按她自己一帧游得动的距离一点点让开，屏幕上只是很轻地滑出去，看不出被搬动。
+          const step=Math.min(need+1,Math.max(1.6,f.v*dt*2.2),9);
+          let tx=x+nx*step,ty=y+ny*step,teleported=false;
+          if(this.habitat.rockDepth(tx,ty,rock).depth>0){
+            // 沿法线一步走不干净 = 她整个人被放进了石头里（出生、改尺寸、窗口变化）。
+            // 这种情况必须一次让开：慢慢蹭的话鱼头会插在石头里好几帧，比"被挪了一下"更刺眼。
+            const out=this.habitat.project(x+nx*need,y+ny*need,this.fishMargin(f));
+            if(!out)return;
+            tx=out[0];ty=out[1];teleported=true;
+          }
+          if(teleported||this.habitat.rockDepth(tx,ty,rock).depth<=0){
+            const dx=tx-x,dy=ty-y;
             // Slide the whole body: shifting every spine point keeps the shape (and so the tail
             // beat) continuous, where rebuilding the spine would pop the tail for one frame.
-            const dx=tx-x,dy=ty-y;
-            for(let i=0;i<len;i+=2){f.spine[i]+=dx;f.spine[i+1]+=dy;}
+            // A real teleport is the one case where the old trail is meaningless.
+            if(teleported||!f.spine)f.spine=null;
+            else for(let i=0;i<len;i+=2){f.spine[i]+=dx;f.spine[i+1]+=dy;}
             // x/y here are screen pixels while f.x/f.y are normalised, so they must be divided
             // back down. Writing the raw pixel value (1117 instead of 0.66) flung the koi a
             // million pixels off-screen, and the renderer's perspective ramp — which grows with
@@ -1232,8 +1297,10 @@
             // her aiming straight back into it, so she rammed the same edge every frame and the
             // repeated correction read as stalling in the channel.
             // 转角要小：堵在石头边上时这一帧都在触发，一次转 12° 就是每秒 700°，看着像在抽搐。
-            const push=Math.atan2(ny,nx),off=wrap(push-f.angle);
-            if(Math.abs(off)>.25)f.angle=wrap(f.angle+clamp(off,-.06,.06));
+            if(!teleported){
+              const push=Math.atan2(ny,nx),off=wrap(push-f.angle);
+              if(Math.abs(off)>.25)f.angle=wrap(f.angle+clamp(off,-.06,.06));
+            }
           }
         }
       }
