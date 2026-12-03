@@ -458,6 +458,11 @@ function frame(now){
   // Still draw the first frame while hidden: a wallpaper started at boot would otherwise keep showing
   // the static CSS painting until the host reports the page visible again (which some hosts never do).
   if(document.hidden&&pondFrameReady)return;time+=dt;
+  // WebView 偶尔会把循环视频暂停掉；每秒无声地重新拉一次，底图就不会停成静帧。
+  if(settings.season==='dragon'&&dragonVideo&&dragonVideo.paused&&!document.hidden&&time>=(dragonVideo.dataset.resumeAt||0)){
+    dragonVideo.dataset.resumeAt=time+1;
+    const again=dragonVideo.play();if(again&&again.catch)again.catch(()=>{});
+  }
   // Judge smoothness against the frame rate this pond aims for, not a fixed number (a 30 fps host is not "slow").
   if(time>4&&perf.level<2&&dpr>1){perf.t+=elapsed;perf.n++;if(perf.t>5){const fps=perf.n/perf.t;if(fps<targetFps()*.75){perf.level++;resize();if(!wallpaperMode)toast('已自动调低画面精度，让池塘保持流畅');}perf.log=fps;perf.t=perf.n=0;}}
   // A status line in the host's log now and then (Android logcat, WebView2 dev tools) for checking a device.

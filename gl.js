@@ -664,7 +664,7 @@ void main(){
       state.scene = state.shadow = state.caustic = state.surface = state.cloud = null; state.sim = [null, null];
       bedTex = floatTex = bedImage = floatMask = null;
       // The twin only exists to make the clip loop; it must not outlive the renderer.
-      state.xf = state.videoBed = null;
+      state.xf = state.videoBed = state.lastVideoBed = null; state.videoRetryAt = 0;
       if (state.twin) {
         try { const t = state.twin; t.pause(); t.removeAttribute('src'); t.load(); t.remove(); } catch (error) { /* already detached */ }
         state.twin = null;
@@ -802,6 +802,10 @@ void main(){
 
     function render(time, dt, env) {
       if (disposed) return false;
+      // 一次偶发的贴图失败不该永久把底图钉成静帧：记住这个视频，稍后自动再挂一次。
+      if (!state.videoBed && state.lastVideoBed && state.videoRetryAt && time >= state.videoRetryAt && state.lastVideoBed.readyState >= 2) {
+        state.videoBed = state.lastVideoBed; state.videoRetryAt = 0;
+      }
       const frame = bedFrame();
       // 视频是 24–30 帧每秒，这条循环是 60 帧每秒：其中一半以上是同一张画面，重复做一次 drawImage
       // 加一次整张纹理上传，纯属白烧电。currentTime 没变就跳过；正在溶解（双视频 mix 或单视频
@@ -823,25 +827,30 @@ void main(){
           g.globalAlpha = 1; g.drawImage(frame, 0, 0, vc.width, vc.height);
           const mix = xf && xf.cur === frame ? (xf.mix || 0) : 0;
           if (mix > 0 && xf.alt && xf.alt.readyState >= 2) { g.globalAlpha = mix; g.drawImage(xf.alt, 0, 0, vc.width, vc.height); g.globalAlpha = 1; }
-          // 单路循环：回卷后的头几帧上盖一圈最后一帧，alpha 从 1 慢慢降到 0，接缝就没了。
-          const seam = xf && xf.cur === frame ? (xf.seam || 0) : 0;
-          if (seam > 0 && xf.snap) {
-            g.globalAlpha = Math.min(1, seam / (xf.seamTotal || .55));
-            g.drawImage(xf.snap, 0, 0, vc.width, vc.height);
-            g.globalAlpha = 1;
-          }
-          // 快到片尾时不断把合成结果存下来，回卷那一帧用的就是真正的最后一帧。
-          if (isFinite(frame.duration) && frame.currentTime > frame.duration - .5) {
-            const snap = xf.snap || (xf.snap = document.createElement('canvas'));
-            if (snap.width !== vc.width) { snap.width = vc.width; snap.height = vc.height; }
-            const sg = snap.getContext('2d');
-            sg.globalAlpha = 1; sg.drawImage(vc, 0, 0);
-          }
+          // 单路循环的尾帧淡入是旁路效果：这块画布/上下文在这台 WebView 里一旦出问题，
+          // 只能让接缝回来，绝不能把整张视频纹理一起弄掉（那会让底图彻底静止）。
+          try {
+            const seam = xf && xf.cur === frame ? (xf.seam || 0) : 0;
+            if (seam > 0 && xf.snap) {
+              g.globalAlpha = Math.min(1, seam / (xf.seamTotal || .55));
+              g.drawImage(xf.snap, 0, 0, vc.width, vc.height);
+            }
+            // 快到片尾时把合成结果存下来，回卷那一帧用的就是真正的最后一帧。
+            // 快照只要半分辨率就够做溶解，少占一半画布内存。
+            if (isFinite(frame.duration) && frame.currentTime > frame.duration - .5) {
+              const snap = xf.snap || (xf.snap = document.createElement('canvas'));
+              if (snap.width !== 640) { snap.width = 640; snap.height = 360; }
+              const sg = snap.getContext('2d');
+              if (sg) { sg.globalAlpha = 1; sg.drawImage(vc, 0, 0, snap.width, snap.height); }
+              else xf.snap = null;
+            }
+          } catch (error) { if (xf) { xf.snap = null; xf.seam = 0; } }
+          g.globalAlpha = 1;
           gl.bindTexture(gl.TEXTURE_2D, bedTex);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vc);
-        } catch (error) { if (!state.vbWarned) { state.vbWarned = true; console.warn("video bed upload failed", error); } state.videoBed = null; state.xf = null; }
+        } catch (error) { if (!state.vbWarned) { state.vbWarned = true; console.warn("video bed upload failed", error); } state.videoBed = null; state.xf = null; state.videoRetryAt = time + 1; }
       }
       if (frame && state.xf && state.xf.cur === frame && state.xf.seam > 0)
         state.xf.seam = Math.max(0, state.xf.seam - dt);
@@ -993,7 +1002,7 @@ void main(){
       setVideoBed(video) {
         // A new clip (or leaving the scene) restarts the dissolve bookkeeping: the twin is only useful
         // while the same file is on screen.
-        state.videoBed = video || null; state.xf = null; state.bedStamp = null;
+        state.videoBed = video || null; state.lastVideoBed = video || null; state.xf = null; state.bedStamp = null; state.videoRetryAt = 0;
         if (state.twin) { try { if (!video) { state.twin.pause(); } } catch (error) { /* nothing to pause */ } }
       },
       // A pellet, a finger or a fish's wake touches the near water or the far water; the ring it starts is
