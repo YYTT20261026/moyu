@@ -292,3 +292,21 @@ test('四季底图不再预热：只有切过去的那一季才取，默认场�
   const bed=css.match(/\.pond-bed\{background:([^;}]*)/);
   assert.ok(bed&&!/url\(/.test(bed[1]),'占位底图不应再引用 4K 底图');
 });
+
+test('单路循环视频回卷时用尾帧淡入，接缝不再硬切',()=>{
+  const source=fs.readFileSync(require.resolve('../gl.js'),'utf8');
+  const section=source.slice(source.indexOf('function bedFrame('),source.indexOf('function render('));
+  const video={readyState:2,videoWidth:1280,duration:12,currentTime:11.9};
+  const state={videoBed:video,xf:null};
+  const c=vm.createContext({state,twinFor:()=>null});
+  vm.runInContext(section,c);
+  c.bedFrame();
+  assert.equal(state.xf.seam,undefined,'还没回卷时不淡出');
+  video.currentTime=.02;
+  c.bedFrame();
+  assert.ok(state.xf.seam>.5,`回卷应开启约半秒尾帧淡入，实际 ${state.xf.seam}`);
+  assert.equal(state.xf.seamTotal,state.xf.seam);
+  video.currentTime=.2;
+  c.bedFrame();
+  assert.equal(state.xf.seam,state.xf.seamTotal,'正常前进不再重置淡入');
+});

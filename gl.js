@@ -741,9 +741,10 @@ void main(){
 
     // A looping clip can drive the bed in place of the still painting (the Dragon Gate scene): the same
     // texture feeds the underwater pass and the compositor, so water, fish and light all stay.
-    // The clip does not end where it began, so a plain loop jumps. A twin element plays the same file
-    // and the closing moments of each pass dissolve into the twin's opening ones: the picture keeps
-    // moving, the seam goes, and outside the dissolve there is still a single video and a single draw.
+    // The clip does not end where it began, so a plain loop jumps. Where a second video is safe,
+    // the closing moments dissolve into the twin's opening ones. On file:// the embedded clip is a
+    // several-MB data URL and a cloned twin may never decode, so that path keeps one video and hides
+    // the seam with a snapshot of the last frame instead (see bedFrame/render).
     function twinFor(v) {
       const source = v.currentSrc || v.src || '';
       // 内嵌视频是一个数 MB 的 data URL。克隆一个孪生元素会把整串再挂到 DOM 上，
@@ -766,10 +767,19 @@ void main(){
       const src = state.videoBed;
       if (!src || src.readyState < 2 || !src.videoWidth) return null;
       let xf = state.xf;
-      if (!xf || xf.src !== src) state.xf = xf = { src, cur: src, alt: twinFor(src), on: false };
+      if (!xf || xf.src !== src) state.xf = xf = { src, cur: src, alt: twinFor(src), on: false, lastTime: src.currentTime };
       const dur = xf.cur.duration;
-      // Nothing to dissolve into for a stub element (tests), a clip too short to cut in half, or no twin.
-      if (!xf.alt || !isFinite(dur) || dur < 2.4) return xf.cur;
+      // 单路视频（data URL 或测试桩）：回卷时把上一圈最后一帧盖到这一圈开头，再慢慢淡出。
+      // 用视频自己的时钟判定回卷，不用帧数，慢机器上也不会错过。
+      if (!xf.alt || !isFinite(dur) || dur < 2.4) {
+        const now = xf.cur.currentTime;
+        if (!xf.alt && isFinite(dur) && Number.isFinite(xf.lastTime) && now + .12 < xf.lastTime) {
+          xf.seamTotal = Math.min(.55, dur * .2);
+          xf.seam = xf.seamTotal;
+        }
+        xf.lastTime = now;
+        return xf.cur;
+      }
       // The dissolve is timed off the outgoing pass's own clock, not off frame times: the picture on
       // screen stays in step with the clip even on a slow host, and the hand-over always lands just
       // before the clip would wrap.
@@ -794,10 +804,10 @@ void main(){
       if (disposed) return false;
       const frame = bedFrame();
       // 视频是 24–30 帧每秒，这条循环是 60 帧每秒：其中一半以上是同一张画面，重复做一次 drawImage
-      // 加一次整张纹理上传，纯属白烧电。currentTime 没变就跳过；正在做两次循环的溶解时，mix 变了
-      // 画面确实不同，那种帧照常重画。
+      // 加一次整张纹理上传，纯属白烧电。currentTime 没变就跳过；正在溶解（双视频 mix 或单视频
+      // 尾帧淡出）时画面确实还在变，那种帧照常重画。
       const stampNow = frame && state.xf && state.xf.cur === frame
-        ? frame.currentTime + '|' + Math.round((state.xf.mix || 0) * 255)
+        ? frame.currentTime + '|' + Math.round((state.xf.mix || 0) * 255) + '|' + Math.round((state.xf.seam || 0) * 255)
         : frame && frame.currentTime;
       if (frame && !lost && stampNow !== state.bedStamp) {
         state.bedStamp = stampNow;
@@ -813,12 +823,28 @@ void main(){
           g.globalAlpha = 1; g.drawImage(frame, 0, 0, vc.width, vc.height);
           const mix = xf && xf.cur === frame ? (xf.mix || 0) : 0;
           if (mix > 0 && xf.alt && xf.alt.readyState >= 2) { g.globalAlpha = mix; g.drawImage(xf.alt, 0, 0, vc.width, vc.height); g.globalAlpha = 1; }
+          // 单路循环：回卷后的头几帧上盖一圈最后一帧，alpha 从 1 慢慢降到 0，接缝就没了。
+          const seam = xf && xf.cur === frame ? (xf.seam || 0) : 0;
+          if (seam > 0 && xf.snap) {
+            g.globalAlpha = Math.min(1, seam / (xf.seamTotal || .55));
+            g.drawImage(xf.snap, 0, 0, vc.width, vc.height);
+            g.globalAlpha = 1;
+          }
+          // 快到片尾时不断把合成结果存下来，回卷那一帧用的就是真正的最后一帧。
+          if (isFinite(frame.duration) && frame.currentTime > frame.duration - .5) {
+            const snap = xf.snap || (xf.snap = document.createElement('canvas'));
+            if (snap.width !== vc.width) { snap.width = vc.width; snap.height = vc.height; }
+            const sg = snap.getContext('2d');
+            sg.globalAlpha = 1; sg.drawImage(vc, 0, 0);
+          }
           gl.bindTexture(gl.TEXTURE_2D, bedTex);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vc);
         } catch (error) { if (!state.vbWarned) { state.vbWarned = true; console.warn("video bed upload failed", error); } state.videoBed = null; state.xf = null; }
       }
+      if (frame && state.xf && state.xf.cur === frame && state.xf.seam > 0)
+        state.xf.seam = Math.max(0, state.xf.seam - dt);
       if (lost || gl.isContextLost()) { for (const l of LAYERS) batches[l].reset(); drops.length = 0; return false; }
       if (atlasDirty) { gl.bindTexture(gl.TEXTURE_2D, atlas); gl.generateMipmap(gl.TEXTURE_2D); atlasDirty = false; }
       lightDir = env.sun; lightK = env.sunK;
