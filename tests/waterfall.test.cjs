@@ -75,7 +75,7 @@ test('同一片区域：顺箭头游=上行（爬行+爆发摆尾），掉头=�
   assert.ok(up.maxAmp > 1.4, `上行摆幅不够大：${up.maxAmp.toFixed(2)}`);
   // 不只是尾巴：头胸段也要被卷进行波，整条鱼身都在拧。
   assert.ok(up.maxSway > .6, `上行全身摆动系数过低：${up.maxSway.toFixed(2)}`);
-  assert.ok(up.head > 2.5, `头部横向摆幅过小：${up.head.toFixed(1)}px`);
+  assert.ok(up.head > 1.6, `头部横向摆幅过小：${up.head.toFixed(1)}px`);
   assert.equal(down.maxSway, 0, '下行不应全身摆动');
   assert.equal(down.burstFrames, 0, '下行不摆尾爆发');
   assert.ok(down.avg > up.avg * 1.3, `下行应明显快于上行爬行 ${down.avg} vs ${up.avg}`);

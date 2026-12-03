@@ -463,8 +463,8 @@
       const u = i / n, tail = Math.pow(Math.max(0, (u - .02) / .98), 1.35), sway = f.bodySway || 0;
       // 平时仍是头轻尾重的行波；上游把中段也卷进来，但头尾过渡做成缓坡：
       // 头只给到 .4 左右、中腹最饱满、尾部仍最强，整条鱼像柔软的 S，而不是被同一拍子硬拽。
-      const env = .12 + .88 * tail + sway * (.28 + .26 * Math.sin(Math.PI * u)) * (1 - tail * .2);
-      const lat = amp * env * Math.sin(f.phase - u * (5.4 + sway * .8));
+      const env = .12 + .88 * tail + sway * (.16 + .36 * Math.sin(Math.PI * u)) * (1 - tail * .2);
+      const lat = amp * env * Math.sin(f.phase - u * (5.4 + sway * 1));
       out[i*4] = p[i*2] - ty * lat; out[i*4+1] = p[i*2+1] + tx * lat;
     }
     for (let i = 0; i <= n; i++) {
