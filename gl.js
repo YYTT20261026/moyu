@@ -523,10 +523,18 @@ void main(){
     return [(e * x - b * y) / det * w, (a * y - d * x) / det * h];
   }
 
+  // The drawing buffer is sized the same way at context creation and on resize. Setting
+  // canvas.width/height after shaders, a 4K bed and the sprite atlas are already resident
+  // makes swiftshader reallocate that buffer and wait ~0.9s; doing it up front is ~8ms.
+  function drawingSize(w, h, dpr, quality) {
+    const px = w * h * dpr * dpr, cap = quality === 'eco' ? 1.6e6 : 3.6e6, k = px > cap ? Math.sqrt(cap / px) : 1;
+    return [Math.max(1, Math.round(w * dpr * k)), Math.max(1, Math.round(h * dpr * k))];
+  }
+
   // The authoritative painting is 4K, but every annotation lives in the
   // 2560×1440 design space of POND_MAP. Coordinates below are design pixels, so a sharper
   // bed image only changes the texture, never where the lotus, rocks or koi sit.
-  function createGL(canvas, bedImage, sprites, onLost, floatMask, design) {
+  function createGL(canvas, bedImage, sprites, onLost, floatMask, design, initial) {
     // WKWebView on macOS swaps the wallpaper's backing layer while the corner card is dragged
     // (the transparent click-catcher changes level). With a discarded drawing buffer the WebGL
     // layer comes back cleared to pale grey until the next draw, which reads as a white flash.
@@ -535,6 +543,7 @@ void main(){
     if (!gl) return null;
     const resources = { Shader: new Set(), Program: new Set(), Texture: new Set(), Framebuffer: new Set(), Buffer: new Set(), VertexArray: new Set() };
     let lost = false, disposed = false, checkFrame = true, clearState = () => {};
+    const state = { w: 1, h: 1, dpr: 1, quality: 'high', displayMode: 'auto', scene: null, shadow: null, caustic: null, surface: null, cloud: null, sim: [null, null], simW: 1, simH: 1, simAcc: 0, bed: { u: [1, 0, 0], v: [0, 1, 0], turn: 0 } };
     function track(kind, resource) {
       if (!resource) throw Error(`pond ${kind} unavailable`);
       resources[kind].add(resource); return resource;
@@ -557,6 +566,11 @@ void main(){
     const designW = (design && design.width) || 0, designH = (design && design.height) || 0;
     const floatRT = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
     gl.getExtension('OES_texture_float_linear');
+    // Allocate the drawing buffer and every render target while the context is still empty.
+    // Doing it after the 4K bed, atlas and nine shader programs are resident costs ~0.9s in
+    // swiftshader; here the same work is a few milliseconds, and the caller's resize() then
+    // hits its early-out. Callers that don't pass initial keep the old lazy behaviour.
+    if (initial) resize(initial.w, initial.h, initial.dpr, initial.quality, initial.displayMode);
 
     function shader(type, src) { const s = track('Shader', gl.createShader(type)); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); return s; }
     function program(vs, fs) {
@@ -642,7 +656,6 @@ void main(){
     for (const s of Object.values(sprites)) gl.texSubImage2D(gl.TEXTURE_2D, 0, s.x, s.y, gl.RGBA, gl.UNSIGNED_BYTE, s.canvas);
     let atlasDirty = true;
 
-    const state = { w: 1, h: 1, dpr: 1, quality: 'high', displayMode: 'auto', scene: null, shadow: null, caustic: null, surface: null, cloud: null, sim: [null, null], simW: 1, simH: 1, simAcc: 0, bed: { u: [1, 0, 0], v: [0, 1, 0], turn: 0 } };
     const drops = [], dropUniforms = new Float32Array(96), dropSquash = new Float32Array(24), spritePoints = [[0, 0], [0, 0], [0, 0], [0, 0]];
     const batches = {}; for (const l of LAYERS) batches[l] = new Batch();
     clearState = () => {
@@ -662,8 +675,11 @@ void main(){
       if(disposed||lost)return;
       if(state.scene&&state.shadow&&state.cloud&&state.caustic&&state.surface&&state.w===w&&state.h===h&&state.dpr===dpr&&state.quality===quality&&state.displayMode===displayMode)return;
       Object.assign(state, { w, h, dpr, quality, displayMode });
-      const px = w * h * dpr * dpr, cap = quality === 'eco' ? 1.6e6 : 3.6e6, k = px > cap ? Math.sqrt(cap / px) : 1;
-      canvas.width = Math.max(1, Math.round(w * dpr * k)); canvas.height = Math.max(1, Math.round(h * dpr * k));
+      const [cw, ch] = drawingSize(w, h, dpr, quality);
+      // 即便赋的是同一个值，只要上下文里已经有程序和纹理，重设 drawing buffer 也会让
+      // swiftshader 重新分配并等待（实测 70~87ms）。尺寸没变就一次都别碰。
+      if (canvas.width !== cw) canvas.width = cw;
+      if (canvas.height !== ch) canvas.height = ch;
       freeTarget(state.scene); freeTarget(state.shadow); freeTarget(state.caustic); freeTarget(state.surface); freeTarget(state.cloud); state.sim.forEach(freeTarget);
       state.scene = target(canvas.width, canvas.height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
       // Shadows at half resolution keep a fish's outline (a smaller target averaged thin bodies away to nothing);
@@ -1151,8 +1167,8 @@ void main(){
   // Returns the renderer and the canvas it drew on (a fresh one if WebGL grabbed the original and then failed).
   // design is the painting's annotation space (POND_MAP.width×height); it defaults to the bed's own
   // pixel size, so a bed already drawn at design resolution behaves exactly as before.
-  function createRenderer(canvas, bedImage, sprites, onLost, floatMask, design, force2D = false) {
-    if (!force2D) try { const r = createGL(canvas, bedImage, sprites, onLost, floatMask, design); if (r) return Object.assign(r, { canvas }); } catch (e) { console.warn('WebGL2 pond unavailable, using 2D', e); }
+  function createRenderer(canvas, bedImage, sprites, onLost, floatMask, design, force2D = false, initial = null) {
+    if (!force2D) try { const r = createGL(canvas, bedImage, sprites, onLost, floatMask, design, initial); if (r) return Object.assign(r, { canvas }); } catch (e) { console.warn('WebGL2 pond unavailable, using 2D', e); }
     let target = canvas, r = create2D(target, bedImage, sprites, design, floatMask);
     if (!r) { target = canvas.cloneNode(); canvas.replaceWith(target); r = create2D(target, bedImage, sprites, design, floatMask); }
     return r && Object.assign(r, { canvas: target });

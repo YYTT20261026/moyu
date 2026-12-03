@@ -918,8 +918,12 @@
   // in broken colour planes and radial brush marks to match the new illustrated pond.
   // This work happens once, before the shared atlas is uploaded.
   function paintLotusCutout(c, leaf, age) {
+    // 两张画布都要读回像素：不声明 willReadFrequently 时浏览器先按 GPU 画布走，
+    // 首次 getImageData 要等一次 GPU→CPU 同步（swiftshader 下实测 410ms）。
+    // 注意 c 的上下文本来在 originalLotusSprites 里就建好了，选项只在第一次 getContext 生效，
+    // 所以那边也必须传同一个标记，光在这里改没有用。
     const ctx = c.getContext('2d'), W = c.width, H = c.height, original = ctx.getImageData(0, 0, W, H);
-    const soft = canvas(W, H), sc = soft.getContext('2d');
+    const soft = canvas(W, H), sc = soft.getContext('2d', { willReadFrequently: true });
     sc.filter = 'blur(3px)'; sc.drawImage(c, 0, 0);
     const blurred = sc.getImageData(0, 0, W, H).data, data = original.data, noise = valueNoise(47 + age * 29);
     const tones = age === 2 ? [[40, 44, 39], [99, 83, 57], [166, 141, 86]] : age === 1 ? [[34, 62, 50], [119, 121, 57], [189, 166, 89]] : [[13, 48, 46], [31, 86, 73], [111, 162, 91]];
@@ -964,7 +968,9 @@
     const sprites = {};
     for (const [i, name] of ['lotusLeaf','lotusYellowLeaf','lotusDryLeaf','lotusFlower','lotusBud'].entries()) {
       const w = i < 3 ? 192 : 168, h = i < 3 ? 160 : 168, c = canvas(w, h);
-      c.getContext('2d').drawImage(image, i * 192 + (192 - w) / 2, 0, w, h, 0, 0, w, h);
+      // 这里才是 c 的 2D 上下文第一次创建点；paintLotusCutout 随后要逐像素读回它，
+      // willReadFrequently 必须在这里就给，后补无效。
+      c.getContext('2d', { willReadFrequently: true }).drawImage(image, i * 192 + (192 - w) / 2, 0, w, h, 0, 0, w, h);
       paintLotusCutout(c, i < 3, i);
       let painted = c, py = i === 4 ? .82 : .5;
       if (i === 3) {

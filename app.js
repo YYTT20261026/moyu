@@ -226,20 +226,34 @@ let dragonVideo = null;
 // 声明放在这里而不是探测函数旁边：resize() 在模块初始化阶段就会走到 layoutDragonFalls()，
 // 那时下面的 let 还没求值，会撞上暂时性死区。
 let mediaReadable = null;
+// file:// 下本地 mp4 贴不上纹理，但同源的 data URL 可以（实测播放、贴图、读回都通过）。
+// 按需加载，别在启动时就把 6MB 字符串塞进主线程。
+let embeddedVideoPromise = null;
 function layoutDragonFalls() {
   if (!dragonVideo) dragonVideo = document.querySelector('#dragon-video');
   if (!dragonVideo) return;
   const on = settings.season === 'dragon';
   if (!dragonVideo.play || !dragonVideo.pause) return; // headless test stubs
   if (on) {
-    // 视频贴不上纹理的平台（file:// 下本地媒体被判污染）就别放它：解码 30 帧每秒却一帧都用不上，
-    // 白耗电，还会把已经在显示的 4K 静帧盖成一段用不了的画面。这种情况下退到静帧即可。
-    // 也正因为判断得出来，标签上的 src 改成 data-src：判定用不上的时候连那 4.8MB 都不下。
+    // file:// 的本地 mp4 被判跨源，贴不上纹理。改为加载内嵌的同源 data URL：
+    // 视频照常动，不必再退回静帧；加载失败才走原来的静帧兜底。
     if (mediaReadable === false) {
-      dragonVideo.pause();
-      if (dragonVideo.getAttribute('src')) dragonVideo.removeAttribute('src');
-      dragonVideo.load();
-      if (renderer && renderer.setVideoBed) renderer.setVideoBed(null);
+      if (dragonVideo.dataset.embedded === '1' && dragonVideo.getAttribute('src')) {
+        const again = dragonVideo.play();
+        if (again && again.catch) again.catch(() => {});
+        if (renderer && renderer.setVideoBed) renderer.setVideoBed(dragonVideo);
+        return;
+      }
+      loadEmbeddedVideo().then(src => {
+        if (!src || settings.season !== 'dragon' || mediaReadable !== false) return;
+        dragonVideo.dataset.embedded = '1';
+        dragonVideo.src = src;
+        dragonVideo.preload = 'auto';
+        dragonVideo.load();
+        const p = dragonVideo.play();
+        if (p && p.catch) p.catch(() => {});
+        if (renderer && renderer.setVideoBed) renderer.setVideoBed(dragonVideo);
+      });
       return;
     }
     // 还没探完就先别挂源：挂早了等于先下一遍 4.8MB，再回过头发现用不上。start() 会等探测结果。
@@ -260,8 +274,9 @@ function layoutDragonFalls() {
     if (renderer && renderer.setVideoBed) renderer.setVideoBed(null);
   }
 }
+function pondDpr(){return settings.quality==='eco'?1:Math.max(1,Math.min(devicePixelRatio||1,3)*perf.scales[perf.level]);}
 function resize(){
-  width=innerWidth;height=innerHeight;dpr=settings.quality==='eco'?1:Math.max(1,Math.min(devicePixelRatio||1,3)*perf.scales[perf.level]);
+  width=innerWidth;height=innerHeight;dpr=pondDpr();
   simulation.width=width;simulation.height=height;simulation.scale=clamp(Math.min(width,height)/720,.66,1.25);
   syncLabelCanvas();
   if(renderer){
@@ -368,7 +383,8 @@ function createPond(){
   const source=canvas;
   const next=PondGL.createRenderer(source,bedImage,sprites,()=>{
     if(renderer?.canvas===source)recoverRenderer('WebGL context lost');
-  },backgroundMask(backgroundSeason,bedImage),{width:POND_MAP.width,height:POND_MAP.height},force2D);
+  },backgroundMask(backgroundSeason,bedImage),{width:POND_MAP.width,height:POND_MAP.height},force2D,
+    {w:width,h:height,dpr:pondDpr(),quality:settings.quality,displayMode:settings.displayMode});
   renderer=next;
   if(!next){toast('当前浏览器无法绘制池塘');return;}
   if(next.canvas!==canvas){canvas=next.canvas;bindCanvas();}
@@ -478,6 +494,21 @@ function loadEmbeddedBeds(){
     (document.head||document.documentElement).appendChild(el);
   });
   return bedScript;
+}
+// 与内嵌底图同理：把 mp4 以 data URL 内嵌成同源资源，file:// 下也能贴纹理、能播。
+// 只在龙门且本地媒体判跨源时才加载那 6MB 脚本，http(s) 下仍直接走 assets/ 的视频文件。
+function loadEmbeddedVideo(){
+  if(window.POND_DRAGON_VIDEO)return Promise.resolve(window.POND_DRAGON_VIDEO);
+  if(location.protocol!=='file:')return Promise.resolve(null);
+  if(embeddedVideoPromise)return embeddedVideoPromise;
+  embeddedVideoPromise=new Promise(resolve=>{
+    const el=document.createElement('script');
+    el.src='assets/dragon-video.js';el.async=true;
+    el.onload=()=>resolve(window.POND_DRAGON_VIDEO||null);
+    el.onerror=()=>{console.warn('embedded dragon video unavailable; keeping the still bed');resolve(null);};
+    (document.head||document.documentElement).appendChild(el);
+  });
+  return embeddedVideoPromise;
 }
 // 龙门这一场的底图是视频，静帧只在视频出第一帧之前垫一下；它的像素对水面遮罩的贡献实测是
 // 207 万像素里的 179 个（0.009%），等于没有。那张 8.2MB 的 4K PNG 因此不再下载。
