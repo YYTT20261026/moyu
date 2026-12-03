@@ -259,7 +259,12 @@
       this.occluders=(map.occluders||[]).map(transform);
       this.fishMarginScale=map.fishMarginScale||1;
       this.nav=map.nav?{points:map.nav.points.map(([u,v])=>imageToScreen(u*map.width,v*map.height)),edges:map.nav.edges}:null;
-      this.flow=(map.flow||[]).map(z=>({points:z.poly.map(([u,v])=>imageToScreen(u*map.width,v*map.height))}));
+      // 瀑布区：dir='up' 要挣扎爬行、随机爆发摆尾后跳跃；dir='down' 只是加速通过。
+      // 没有 dir 的老数据按 down 处理，保持原先 "flow 就是加速" 的语义。
+      this.flow=(map.flow||[]).map(z=>({
+        dir:z.dir==='up'?'up':'down',
+        points:z.poly.map(([u,v])=>imageToScreen(u*map.width,v*map.height))
+      }));
       this.rockSample={};this.containsSample={};this.projectSample={};this.waterSample={};
       // Stones are subtracted from the water, so a koi's *centre* can clear one while a nose or a
       // tail still hangs over the paint. Keep a bbox per stone: the body test runs every frame and
@@ -383,6 +388,10 @@
     f.depth = .25 + random() * .55; f.depthGoal = f.depth;
     f.goal = null; f.goalTime = 0; f.navPath = null; f.foodNav = null; f.rest = 0; f.flee = 0; f.fleeAngle = 0;
     f.foodT = 0; f.yieldHold = 0; f.yieldSide = 1;
+    // 瀑布上行：每条鱼自己的随机节奏（爆发间隔、持续时长、摆尾频率、是否跳跃）。
+    // 只在 wake() 里按随机数取一次，之后每次进区域沿用，避免每条鱼动作整齐一致。
+    f.wfIn = false; f.wfBurst = 0; f.wfNext = 0; f.wfRate = 1;
+    f.wfLeap = false; f.wfJumped = false; f.wfHop = 0; f.wfDwell = 0;
     f.cruise = (.3 + random() * .22) * clamp(Number(f.speed) || 1, .5, 1.5);
     // Old koi keep to a gentler pace.
     const age = koiAge(f);
@@ -633,18 +642,21 @@
         f.depthGoal=Math.min(.95,f.depth+.35*sc);
       }
     }
-    currentAt(x,y) {
-      const zones=this.habitat?.flow;if(!zones||!zones.length)return 0;
+    // 返回鱼所在的瀑布区（含 dir），没有则 null。相比只返回 0/1 的 currentAt，
+    // 这里要把上行 / 下行分开——两种方向的行为完全不同。
+    waterfallAt(x,y) {
+      const zones=this.habitat?.flow;if(!zones||!zones.length)return null;
       for(const zone of zones){
         const pts=zone.points;let inside=false;
         for(let i=0,j=pts.length-1;i<pts.length;j=i++){
           const [ax,ay]=pts[j],[bx,by]=pts[i];
           if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)inside=!inside;
         }
-        if(inside)return 1;
+        if(inside)return zone;
       }
-      return 0;
+      return null;
     }
+    currentAt(x,y) { return this.waterfallAt(x,y)?1:0; }
     nearestNav(x,y) {
       const nav=this.habitat?.nav;if(!nav||!nav.points.length)return -1;
       let best=-1,d=Infinity;
@@ -786,7 +798,9 @@
     }
     swim(f,dt,neighbours=this.fish) {
       const w=this.width,h=this.height,s=f.size*this.scale,L=BODY.length*s,random=this.random;
-      const flow=this.habitat?this.currentAt(f.x*w,f.y*h):0;
+      // 瀑布：上行（挣扎爬行 → 随机爆发摆尾 → 随机跳跃）与下行（直接加速）分开处理。
+      const fall=this.habitat?this.waterfallAt(f.x*w,f.y*h):null;
+      const flow=fall?1:0, upFall=!!(fall&&fall.dir==='up');
       // A channel barely wider than the fish is a throughway, not a resting spot. Stopping there
       // blocks the following koi and reads as being stuck on the stone, so the cruise logic keeps
       // her moving until there is open water around her again.
@@ -902,8 +916,45 @@
           }
         }
       }
-      // Crossing a cascade: faster, shallower, more violent tailbeat.
-      if(flow){want*=1+flow*.85;turnGain+=flow*2;f.depthGoal+=(.18-f.depthGoal)*Math.min(1,dt*2.4*flow);}
+      // 瀑布：上行=挣扎爬行 + 随机爆发摆尾 + 随机跳跃；下行=单纯加速。都不许逗留。
+      let wfJumpNow=false;
+      if (fall) {
+        // 存档里的老鱼可能是在瀑布字段加入之前保存的：wake() 对已醒的鱼会直接返回，
+        // 所以这里补一次惰性初始化，避免 undefined-dt 变成 NaN 卡住整条鱼。
+        if (typeof f.wfHop!=='number') {
+          f.wfIn=false; f.wfBurst=0; f.wfNext=.3+random()*1.2; f.wfRate=1;
+          f.wfLeap=false; f.wfJumped=false; f.wfHop=0; f.wfDwell=0;
+        }
+        f.rest=0; f.idle*=Math.max(0,1-dt*5);
+        if (upFall) {
+          if (!f.wfIn) { f.wfIn=true; f.wfDwell=0; f.wfNext=.3+random()*1.2; f.wfBurst=0; f.wfLeap=false; }
+          f.wfDwell+=dt;
+          want*=.55; turnGain+=.6;                       // 爬行：慢，但一直往前
+          f.depthGoal+=(.14-f.depthGoal)*Math.min(1,dt*2);
+          f.wfBurst=Math.max(0,f.wfBurst-dt);
+          if (f.wfBurst<=0 && f.wfLeap && !f.wfJumped) {
+            // 一次爆发结束，按这条鱼.random() 的决定跳跃；跳跃给一记向前的冲量把她带出瀑布。
+            f.wfJumped=true; f.wfHop=1; wfJumpNow=true;
+            f.wfNext=.7+random()*1.6; f.wfDwell=0;
+          } else if (f.wfBurst<=0) {
+            f.wfNext-=dt;
+            if (f.wfNext<=0) {
+              f.wfBurst=.4+random()*1.2;                 // 摆尾时长随机
+              f.wfRate=1.3+random()*1.5;                 // 摆尾频率随机
+              f.wfLeap=random()<.55;                     // 是否跳跃随机
+              f.wfJumped=false;
+            }
+          }
+          // 逗留超过 7 秒就强制收尾跳一次，保证没有鱼会停在瀑布上。
+          if (f.wfDwell>7 && !f.wfJumped) { f.wfBurst=0; f.wfLeap=true; f.wfNext=0; }
+        } else {
+          f.wfIn=false;
+          want*=1.9; turnGain+=flow*2;                    // 下行不费劲：直接加速
+          f.depthGoal+=(.18-f.depthGoal)*Math.min(1,dt*2.4*flow);
+        }
+      } else if (f.wfIn) { f.wfIn=false; f.wfBurst=0; f.wfDwell=0; }
+      if (typeof f.wfHop!=='number') f.wfHop=0;
+      f.wfHop=Math.max(0,f.wfHop-dt*1.6);
       // The fade itself. With no pellet in reach, interest decays at this fish's own rate instead of
       // stopping dead: the throttle comes back gradually, the shoal pushes come back gradually, and
       // the collision push is carried over and then eased back to full. When the last pellet went all
@@ -1167,7 +1218,9 @@
       // to thrust alone made the tail churn while the body barely moved.
       // The terms above (turn, speed, thrust) flicker frame to frame when a crowd keeps nudging her heading,
       // so the target rate is low-passed: the beat frequency has to change smoothly or the tail visibly stutters.
-      const rateGoal=.35+f.thrust*.5+bl*2.2+Math.abs(f.turn)*.45+flow*2.4;
+      // 上行爆发时摆尾骤然又急又大；其余时候沿用普通速率，让"剧烈摆动一会"是相对安静爬行而言的。
+      const burst=upFall&&f.wfBurst>0?f.wfRate:0;
+      const rateGoal=.35+f.thrust*.5+bl*2.2+Math.abs(f.turn)*.45+flow*2.4+(burst?burst*3.2:0);
       const prevRate=Number.isFinite(f.phaseRate)?f.phaseRate:rateGoal;
       f.phaseRate=prevRate+(rateGoal-prevRate)*Math.min(1,dt*3.5);
       f.phase=(f.phase+dt*TAU*f.phaseRate)%(TAU*1000);
@@ -1175,9 +1228,10 @@
       // speed: thrust drops to almost nothing in steady gliding, and tying the beat to thrust alone
       // left her as straight as a stick between strokes. Speed is the reliable signal here.
       const beating=clamp(bl/.5,0,1);
-      const ampGoal=clamp(.12+.5*beating+.38*f.thrust*Math.min(1,.5+bl*.6)+Math.min(.4,Math.abs(f.turn)*.25)+flow*.25,0,1.15);
-      f.amp+=(ampGoal-f.amp)*Math.min(1,dt*4);
-      f.leap+=((flow-f.leap)*Math.min(1,dt*3));
+      const ampGoal=clamp(.12+.5*beating+.38*f.thrust*Math.min(1,.5+bl*.6)+Math.min(.4,Math.abs(f.turn)*.25)+flow*.25+(burst?burst*.42:0),0,1.25);
+      f.amp+=(ampGoal-f.amp)*Math.min(1,dt*(burst?9:4));
+      f.leap+=(((upFall?f.wfHop:0)-f.leap)*Math.min(1,dt*7));
+      if (wfJumpNow) f.v=Math.max(f.v,L*2.4);              // 跳跃：一记向前的冲量
       x+=Math.cos(f.angle)*f.v*dt;y+=Math.sin(f.angle)*f.v*dt;
       if(this.habitat&&!this.isWater(x,y,this.fishMargin(f))){
         const oldX=f.x*w,oldY=f.y*h,edge=this.habitat.sample(oldX,oldY,this.edgeSample),margin=this.fishMargin(f);
@@ -1323,7 +1377,13 @@
       if(!Array.isArray(waters)||!waters.length) throw Error(`invalid ${season} shoreline`);
       // occluders 也一起查：导出时多打一个逗号会生成稀疏数组，元素变 undefined，
       // 载入阶段看不出来，直到 scene.koi 里读 undefined.length 才炸。
-      for(const polygon of [...waters,...map.rocks,...(map.occluders||[])]) {
+      const polygons=[...waters,...map.rocks,...(map.occluders||[])];
+      for(const zone of (map.flow||[])) {
+        if(!zone||!Array.isArray(zone.poly)||zone.poly.length<3) throw Error(`invalid ${season} waterfall polygon`);
+        if(zone.dir!=='up'&&zone.dir!=='down') throw Error(`invalid ${season} waterfall direction`);
+        polygons.push(zone.poly);
+      }
+      for(const polygon of polygons) {
         if(!Array.isArray(polygon)||polygon.length<3) throw Error(`invalid ${season} boundary polygon`);
         for(const point of polygon) if(!Array.isArray(point)||point.length!==2||point.some(v=>!Number.isFinite(v)||v<0||v>1)) throw Error(`invalid ${season} boundary coordinate`);
       }

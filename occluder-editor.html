@@ -88,6 +88,8 @@
         <option value="waters">waters</option>
         <option value="rocks">rocks</option>
         <option value="occluders">occluders</option>
+        <option value="fallUp">flow（瀑布上行）</option>
+        <option value="fallDown">flow（瀑布下行）</option>
         <option value="nav">nav</option>
         <option value="json">原始 JSON</option>
       </select>
@@ -121,10 +123,13 @@ function fromCore() {
   if (!c || !c.POND_MAPS || !c.POND_MAPS.dragon) return null;
   const m = c.POND_MAPS.dragon;
   const conv = poly => poly.map(([u, v]) => [Math.round(u * DW), Math.round(v * DH)]);
+  const flow = m.flow || [];
   return {
     waters: (m.waters || []).map(conv),
     rocks: (m.rocks || []).map(conv),
     occluders: (m.occluders || []).map(conv),
+    fallUp: flow.filter(z => z.dir === 'up').map(z => conv(z.poly)),
+    fallDown: flow.filter(z => z.dir === 'down').map(z => conv(z.poly)),
     nav: m.nav
       ? { points: m.nav.points.map(([u, v]) => [Math.round(u * DW), Math.round(v * DH)]),
           edges: m.nav.edges.map(([a, b]) => [a, b]) }
@@ -145,6 +150,8 @@ const FALLBACK = {
     [[1627,354],[1685,368],[1682,454],[1618,494],[1624,355]],
     [[1959,952],[2032,927],[2100,918],[2190,937],[2045,1194],[2040,1132],[2035,1103],[2019,1073],[1998,1051],[1963,1034],[1936,1027],[2016,1073],[1938,1106],[1913,1119],[1898,1129],[1885,1137],[1873,1146],[1863,1158],[1885,996],[1960,953]]
   ],
+  // 瀑布区域默认留空：由使用者在标注器里画好后导出，未标注前鱼的游动完全不变。
+  fallUp: [], fallDown: [],
   nav: {
     points: [
       [624,1288],[736,1208],[1136,808],[1208,680],[1320,568],[1352,488],[1256,432],
@@ -160,25 +167,28 @@ const FALLBACK = {
   }
 };
 
-/* 图层配色：水道=蓝，遮挡=红，石头=紫，导航=黄 */
+/* 图层配色：水道=蓝，遮挡=红，石头=紫，导航=黄，瀑布上行=橙，瀑布下行=青 */
 const LAYERS = {
   waters:    { name:'水道', stroke:'#38bdf8', fill:'rgba(56,189,248,.13)',  poly:true  },
   rocks:     { name:'石头', stroke:'#a78bfa', fill:'rgba(167,139,250,.16)', poly:true  },
   occluders: { name:'遮挡', stroke:'#ff5757', fill:'rgba(255,87,87,.20)',   poly:true  },
+  fallUp:    { name:'瀑布·上行', stroke:'#fb923c', fill:'rgba(251,146,60,.22)', poly:true },
+  fallDown:  { name:'瀑布·下行', stroke:'#2dd4bf', fill:'rgba(45,212,191,.22)', poly:true },
   nav:       { name:'导航', stroke:'#facc15', fill:'rgba(250,204,21,.0)',   poly:false }
 };
-const ORDER = ['waters','rocks','occluders','nav'];
-const STORE_KEY = 'dragon-annotation-v1';
+const ORDER = ['waters','rocks','occluders','fallUp','fallDown','nav'];
+const FLOW_LAYERS = ['fallUp','fallDown'];  // 导出成 core.js 的 map.flow，带 dir
+const STORE_KEY = 'dragon-annotation-v2';
 
 const clone = o => JSON.parse(JSON.stringify(o));
 const clamp = (v,a,b) => v<a?a:v>b?b:v;
 
 /* ───────────────────────────── 状态 ───────────────────────────── */
 const S = {
-  waters: [], rocks: [], occluders: [],
+  waters: [], rocks: [], occluders: [], fallUp: [], fallDown: [],
   nav: { points: [], edges: [] },
   active: 'waters',
-  show: { waters:true, rocks:true, occluders:true, nav:true },
+  show: { waters:true, rocks:true, occluders:true, fallUp:true, fallDown:true, nav:true },
   draft: null,      // { layer, pts:[] }
   sel: null,        // {kind:'vert'|'draft'|'nav'|'poly', ...}
   bedOpacity: .8
@@ -188,11 +198,13 @@ let coreOk = true;
 function loadInitial(useStore) {
   if (useStore) {
     try {
-      const raw = localStorage.getItem(STORE_KEY);
+      // v1 缓存是加瀑布层之前存的：迁移过来，别让用户之前的标注因为版本号变了而消失。
+      const raw = localStorage.getItem(STORE_KEY) || localStorage.getItem('dragon-annotation-v1');
       if (raw) {
         const o = JSON.parse(raw);
         if (o && o.waters && o.rocks && o.occluders && o.nav) {
           S.waters = o.waters; S.rocks = o.rocks; S.occluders = o.occluders;
+          S.fallUp = o.fallUp || []; S.fallDown = o.fallDown || [];
           S.nav = { points: o.nav.points || [], edges: o.nav.edges || [] };
           return true;
         }
@@ -204,13 +216,14 @@ function loadInitial(useStore) {
   const use = src || FALLBACK;
   S.waters = clone(use.waters); S.rocks = clone(use.rocks);
   S.occluders = clone(use.occluders); S.nav = clone(use.nav);
+  S.fallUp = clone(use.fallUp || []); S.fallDown = clone(use.fallDown || []);
   return false;
 }
 
 /* ───────────────────────────── 历史栈 ───────────────────────────── */
 const hist = { undo: [], redo: [] };
 const snap = () => JSON.stringify({
-  waters:S.waters, rocks:S.rocks, occluders:S.occluders, nav:S.nav, draft:S.draft
+  waters:S.waters, rocks:S.rocks, occluders:S.occluders, fallUp:S.fallUp, fallDown:S.fallDown, nav:S.nav, draft:S.draft
 });
 function pushHist() {
   hist.undo.push(snap());
@@ -221,6 +234,7 @@ function pushHist() {
 function restore(str) {
   const o = JSON.parse(str);
   S.waters = o.waters; S.rocks = o.rocks; S.occluders = o.occluders;
+  S.fallUp = o.fallUp || []; S.fallDown = o.fallDown || [];
   S.nav = o.nav; S.draft = o.draft || null;
   if (S.sel && !selValid(S.sel)) S.sel = null;
   dirty = true; syncUI();
@@ -244,7 +258,8 @@ function save() {
   saveT = setTimeout(() => {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
-        waters:S.waters, rocks:S.rocks, occluders:S.occluders, nav:S.nav
+        waters:S.waters, rocks:S.rocks, occluders:S.occluders,
+        fallUp:S.fallUp, fallDown:S.fallDown, nav:S.nav
       }));
     } catch (err) { /* 配额满了就算了 */ }
   }, 400);
@@ -446,12 +461,16 @@ function deleteSel() {
 }
 
 function nudge(dx, dy) {
-  const s = S.sel, p = getPoint(s);
-  if (!p) return;
+  const s = S.sel;
+  const pts = s && s.kind === 'poly' ? (S[s.layer] && S[s.layer][s.poly]) : null;
+  const p = pts ? null : getPoint(s);
+  if (!pts && !p) return;
   const now = performance.now();
   if (!nudge.t || now - nudge.t > 500) pushHist();
   nudge.t = now;
-  p[0] = clamp(p[0] + dx, 0, DW); p[1] = clamp(p[1] + dy, 0, DH);
+  // 选中整体时用方向键微调整个多边形，和鼠标整体拖动一致。
+  if (pts) for (const q of pts) { q[0] = clamp(q[0] + dx, 0, DW); q[1] = clamp(q[1] + dy, 0, DH); }
+  else { p[0] = clamp(p[0] + dx, 0, DW); p[1] = clamp(p[1] + dy, 0, DH); }
   dirty = true; syncUI(); save();
 }
 
@@ -656,7 +675,13 @@ cv.addEventListener('pointerdown', e => {
     dirty = true; syncUI(); return;
   }
 
-  select(pickPoly(x, y));
+  // 点在闭合区域内部：选中并整体拖动（不是只选中）。顶点仍由上面的 pickPoint 优先命中。
+  const poly = pickPoly(x, y);
+  select(poly);
+  if (poly) {
+    const pts = S[poly.layer][poly.poly];
+    drag = { sel:poly, kind:'poly', orig:pts.map(p => [p[0], p[1]]), sx:x, sy:y, moved:false, pushed:false };
+  }
 });
 
 cv.addEventListener('pointermove', e => {
@@ -672,15 +697,28 @@ cv.addEventListener('pointermove', e => {
     if (!drag.moved && dist2(x, y, drag.sx, drag.sy) < 2.5 / view.k) { syncStatus(x, y); return; }
     if (!drag.pushed) { pushHist(); drag.pushed = true; }
     drag.moved = true;
-    let nx = x, ny = y;
-    if (e.shiftKey) {
-      if (Math.abs(x - drag.orig[0]) > Math.abs(y - drag.orig[1])) ny = drag.orig[1];
-      else nx = drag.orig[0];
-    }
-    const p = getPoint(drag.sel);
+    // 整体拖动：以按下点为锚平移所有顶点。Shift 锁一个轴向。
     // 必须夹在设计空间内：core.js 的 validatePondMaps 要求 UV 落在 [0,1]，
     // 拖出画布 1px 就会让整个 core.js 载入时抛 invalid boundary coordinate。
-    if (p) { p[0] = clamp(Math.round(nx), 0, DW); p[1] = clamp(Math.round(ny), 0, DH); }
+    if (drag.kind === 'poly') {
+      const pts = S[drag.sel.layer][drag.sel.poly];
+      if (pts) {
+        let dx = x - drag.sx, dy = y - drag.sy;
+        if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+        for (let i = 0; i < pts.length; i++) {
+          pts[i][0] = clamp(Math.round(drag.orig[i][0] + dx), 0, DW);
+          pts[i][1] = clamp(Math.round(drag.orig[i][1] + dy), 0, DH);
+        }
+      }
+    } else {
+      let nx = x, ny = y;
+      if (e.shiftKey) {
+        if (Math.abs(x - drag.orig[0]) > Math.abs(y - drag.orig[1])) ny = drag.orig[1];
+        else nx = drag.orig[0];
+      }
+      const p = getPoint(drag.sel);
+      if (p) { p[0] = clamp(Math.round(nx), 0, DW); p[1] = clamp(Math.round(ny), 0, DH); }
+    }
     dirty = true; syncStatus(x, y); return;
   }
   dirty = true; syncStatus(x, y);
@@ -762,6 +800,19 @@ const fmtSeq = seq => '[\n' + seq.map(p => '        ' + fmtPoly(p)).join(',\n') 
 function blockWaters() { return '      waters: ' + fmtSeq(S.waters) + ','; }
 function blockRocks()  { return '      rocks: ' + fmtSeq(S.rocks) + ','; }
 function blockOcc()    { return '      occluders: ' + fmtSeq(S.occluders) + ','; }
+// 瀑布区：dir='up' 上行（挣扎摆尾 + 随机跳跃），dir='down' 下行（直接加速通过）。
+// 空层不导出，未标注时 core.js 完全没有 flow，鱼的游动与改动前一致。
+function blockFlow() {
+  const zones = [
+    ...S.fallUp.map(poly => ({ dir:'up', poly })),
+    ...S.fallDown.map(poly => ({ dir:'down', poly }))
+  ];
+  if (!zones.length) return '';
+  const conv = poly => poly.map(([x, y]) => [+(x / DW).toFixed(5), +(y / DH).toFixed(5)]);
+  return '      flow: [\n' + zones.map(z =>
+    '        { dir: ' + JSON.stringify(z.dir) + ', poly: ' + fmtPoly(conv(z.poly)) + ' }'
+  ).join(',\n') + '\n      ],';
+}
 function blockNav() {
   const pts = S.nav.points.map(([x, y]) => `        [${(x / DW).toFixed(5)},${(y / DH).toFixed(5)}]`);
   const rows = [];
@@ -776,14 +827,20 @@ function buildOut(kind) {
   if (kind === 'waters')    return blockWaters();
   if (kind === 'rocks')     return blockRocks();
   if (kind === 'occluders') return blockOcc();
+  if (kind === 'fallUp' || kind === 'fallDown') return blockFlow();
   if (kind === 'nav')       return blockNav();
-  if (kind === 'json')      return JSON.stringify({ waters:S.waters, rocks:S.rocks, occluders:S.occluders, nav:S.nav }, null, 1);
+  if (kind === 'json')      return JSON.stringify({
+    waters:S.waters, rocks:S.rocks, occluders:S.occluders,
+    fallUp:S.fallUp, fallDown:S.fallDown, nav:S.nav
+  }, null, 1);
+  const flow = blockFlow();
   return [
     '      // 由标注器导出，可直接替换 core.js 中 dragon 的 map 字面量',
     blockWaters(),
     blockRocks(),
     blockNav(),
-    blockOcc()
+    blockOcc(),
+    ...(flow ? [flow] : [])
   ].join('\n');
 }
 
@@ -793,7 +850,7 @@ function refreshOut() {
   // 体检
   const bad = [];
   if (!coreOk) bad.push('没读到 core.js，用的是内置备份');
-  for (const lay of ['waters','rocks','occluders']) {
+  for (const lay of ['waters','rocks','occluders',...FLOW_LAYERS]) {
     S[lay].forEach((p, i) => { if (p.length < 3) bad.push(`${LAYERS[lay].name} #${i} 只有 ${p.length} 个点`); });
   }
   S.nav.edges.forEach(([a, b]) => {
@@ -862,7 +919,7 @@ function syncUI() {
   document.getElementById('btn-redo').disabled = !hist.redo.length;
   document.getElementById('hint').textContent = isNav
     ? '点空白加导航点 · 拖动点移动 · 选中一点后 Shift+点另一点=连边/断边 · 双击边删除'
-    : '拖动顶点调整 · 双击边上插入顶点 · 点内部选中整个多边形 · 方向键微调（Shift ×10）';
+    : '点内部=整体拖动 · 拖顶点=单点调整 · 双击边上插点 · 方向键微调（Shift ×10）';
   syncStatus();
   refreshOut();
 }
@@ -897,6 +954,7 @@ document.getElementById('btn-reset').onclick = () => {
   const src = fromCore() || FALLBACK;
   S.waters = clone(src.waters); S.rocks = clone(src.rocks);
   S.occluders = clone(src.occluders); S.nav = clone(src.nav);
+  S.fallUp = clone(src.fallUp || []); S.fallDown = clone(src.fallDown || []);
   S.sel = null; S.draft = null;
   dirty = true; syncUI(); save();
 };
