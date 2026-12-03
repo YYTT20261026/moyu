@@ -796,14 +796,18 @@ void main(){
         : frame && frame.currentTime;
       if (frame && !lost && stampNow !== state.bedStamp) {
         state.bedStamp = stampNow;
-        // Downsample + LINEAR only: a 720p mipmap rebuild every frame was stalling the GPU.
+        // The clip is 1280×720: upload at native size with LINEAR filtering.
+        // 960×540 threw away detail (sharpness 192 vs 1053 here), 1920×1080 only interpolated
+        // it (380, softer) and cost 2.5× the frame time. Native costs ~5% against 960.
         const vc = state.videoCanvas || (state.videoCanvas = document.createElement('canvas'));
-        if (vc.width !== 960) { vc.width = 960; vc.height = 540; }
+        if (vc.width !== 1280) { vc.width = 1280; vc.height = 720; }
         try {
           const g = vc.getContext('2d'), xf = state.xf;
-          g.globalAlpha = 1; g.drawImage(frame, 0, 0, 960, 540);
+          // Draw over the whole upload canvas. A leftover 960×540 dest rect here leaves the
+          // bottom-right quarter transparent after the texture was enlarged to 1280×720.
+          g.globalAlpha = 1; g.drawImage(frame, 0, 0, vc.width, vc.height);
           const mix = xf && xf.cur === frame ? (xf.mix || 0) : 0;
-          if (mix > 0 && xf.alt && xf.alt.readyState >= 2) { g.globalAlpha = mix; g.drawImage(xf.alt, 0, 0, 960, 540); g.globalAlpha = 1; }
+          if (mix > 0 && xf.alt && xf.alt.readyState >= 2) { g.globalAlpha = mix; g.drawImage(xf.alt, 0, 0, vc.width, vc.height); g.globalAlpha = 1; }
           gl.bindTexture(gl.TEXTURE_2D, bedTex);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
