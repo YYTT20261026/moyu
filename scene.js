@@ -2089,7 +2089,7 @@
       // The full open-pond curve (.55 + .9t) overdid it on these stacked terraces — the far fish
       // became specks. This ramp keeps the perspective legible without exaggeration. Temporal
       // easing below still stops the same fish from pulsing when her depth reading jitters.
-      const depthT = this.surfaceDepth(cx, cy);
+      const depthT = clamp(this.surfaceDepth(cx, cy), 0, 1);
       // 上潭到近水要有真正的远近差：原来 .68~1.23 只差 1.6 倍，上潭的鱼看着和近处一样大。
       // 现在下界压到 .54、上界基本不动，比例拉到 1.9 倍，上潭才像"远处的小水洼"。
       const view = p ? { k: .54 + .64 * depthT, squash: .78 + .22 * depthT } : portrait;
@@ -2107,7 +2107,10 @@
         // 这一帧 26、下一帧 28 是常事（鱼在岸边蹭），直接拿来算会让整条鱼一缩一胀，
         // 看着就是在抽——所以先给余量过一道低通，尺寸只跟着"整体靠不靠岸"走。
         const clr = this.sim.habitat.sample(cx, cy, this.shoreSample).distance;
-        if (!Number.isFinite(f.shoreClr)) f.shoreClr = clr;
+        // A jump of hundreds of px means she was teleported (resize, a re-confinement), not that she
+        // drifted: reseed instead of easing, or the low-pass spends the next two seconds crawling
+        // back and the koi stays visibly the wrong size the whole way.
+        if (!Number.isFinite(f.shoreClr) || Math.abs(clr - f.shoreClr) > 400) f.shoreClr = clr;
         else f.shoreClr += (clr - f.shoreClr) * Math.min(1, (this.frameDt || 1 / 60) * 2.2);
         const reach = Math.abs(BODY.tail) * s;
         if (f.shoreClr < reach) {
@@ -2118,12 +2121,12 @@
       }
       // Depth behind a rock is told mostly by haze, not by shrinking the koi by a third; a big
       // size step here read as the same fish swelling and shrinking as it crossed a pillar.
-      const rawK = (1 - f.depth * (.09 + .02 * p)) * (1 - occ * (p ? .14 : .38)) * view.k * shoreK;
+      const rawK = clamp((1 - f.depth * (.09 + .02 * p)) * (1 - occ * (p ? .14 : .38)) * view.k * shoreK, .3, 1.6);
       // Ease the drawn scale over time as well. Occlusion, bank clearance and swim depth all move
       // a little each frame; without this the animal visibly pulses even when she holds her place.
       if (!Number.isFinite(f.drawK)) f.drawK = rawK;
       else f.drawK += (rawK - f.drawK) * Math.min(1, (this.frameDt || 1 / 60) * 4);
-      const k = f.drawK;
+      const k = clamp(f.drawK, .3, 1.6);
       // Even a shallow run tints what lies under it, but the open pond's heavy fog pushed these koi
       // toward ghostly. Keep enough to bind them to the water and let caustics do the rest.
       // 龙门的水浅，鱼几乎贴着水面游，可那层水色不能省：白鲤一白到底，
