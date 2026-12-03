@@ -23,7 +23,7 @@ function pond(seed = 7) {
     imageToScreen: (x, y) => [x / 2560 * w, y / 1440 * h],
     sprites: { fin: { w: 20, h: 20, ppu: 2, px: .5, py: .5 }, finMoto: { w: 20, h: 20, ppu: 2, px: .5, py: .5 } },
     sprite() {},
-    fish(layer, cell, pose, s, cx, cy, k) { drawn.push({ layer, k }); }
+    fish(layer, cell, pose, s, cx, cy, k, color, fog, dx = 0, dy = 0) { drawn.push({ layer, k, cx, cy, dx, dy }); }
   };
   const sim = new core.PondSimulation([core.createFish(0, rnd)], w, h, rnd, [], false);
   sim.scale = Math.max(.66, Math.min(1.25, Math.min(w, h) / 720));
@@ -49,6 +49,19 @@ test('龙门鱼仍画在清晰的水下层，不做虚化', () => {
   assert.ok(drawn.length > 0, '应画出鱼体');
   assert.ok(drawn.filter(d => d.layer !== 'shadow').every(d => d.layer === 'under'), `鱼身和鱼鳍应直接画在水下层，实际 ${drawn.map(d => d.layer)}`);
   assert.ok(drawn.some(d => d.layer === 'under'), '鱼体必须真的被画出来');
+});
+
+test('跃起是整条鱼平移，不是把缩放中心抬高（那样会被 k 吃掉八成）', () => {
+  const { scene, sim, f, drawn, w, h } = pond();
+  place(scene, sim, f, 1250, 430, w, h);
+  f.leap = 0; scene.koi(f, 0);
+  const swim = drawn[drawn.length - 1], swimShadow = drawn.filter(d => d.layer === 'shadow').pop();
+  f.leap = 1; scene.koi(f, 0);
+  const leaping = drawn[drawn.length - 1], leapShadow = drawn.filter(d => d.layer === 'shadow').pop();
+  assert.equal(leaping.cy, swim.cy, '缩放中心必须留在水面，否则抬升会被 k 压缩');
+  assert.equal(leaping.cx, swim.cx, '跃起不能在水平方向缩放游动位置');
+  assert.ok(-leaping.dy >= 26, `整鱼抬升应至少 26px，实际 ${(-leaping.dy).toFixed(1)}px`);
+  assert.equal(leapShadow.dy, swimShadow.dy, '影子留在水面，不跟着跳起来');
 });
 
 test('同一位置的鱼即使深度抖动，画出的尺寸也连续变化', () => {

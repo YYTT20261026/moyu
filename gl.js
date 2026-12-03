@@ -1046,10 +1046,10 @@ void main(){
   }
 
   // Draw a koi sprite along a posed spine with Canvas 2D, one slice per segment.
-  function drawStrip2D(ctx, img, pose, s, cx, cy, k, joinedTail = false) {
+  function drawStrip2D(ctx, img, pose, s, cx, cy, k, joinedTail = false, dy = 0) {
     const n = BODY.segments, tailJoint = joinedTail ? 11 : n, hh = BODY.half * s * k, ppu = img.width / BODY.width;
     for (let i = 0; i < tailJoint; i++) {
-      const ax = cx + (pose[i * 4] - cx) * k, ay = cy + (pose[i * 4 + 1] - cy) * k, bx = cx + (pose[i * 4 + 4] - cx) * k, by = cy + (pose[i * 4 + 5] - cy) * k;
+      const ax = cx + (pose[i * 4] - cx) * k, ay = cy + (pose[i * 4 + 1] - cy) * k + dy, bx = cx + (pose[i * 4 + 4] - cx) * k, by = cy + (pose[i * 4 + 5] - cy) * k + dy;
       const len = Math.hypot(bx - ax, by - ay), sx = (BODY.nose - (i + 1) * SEG_UNITS - BODY.left) * ppu, head = i === 0 ? 2 : 0;
       ctx.save(); ctx.translate(bx, by); ctx.rotate(Math.atan2(ay - by, ax - bx));
       ctx.drawImage(img, sx, 0, (SEG_UNITS + head) * ppu, img.height, 0, -hh, len + head * s * k + .6, hh * 2);
@@ -1058,8 +1058,8 @@ void main(){
     }
     if (!joinedTail) return;
     // Preview tails move as one membrane, keeping translucent pixels free of strip seams.
-    const ax = cx + (pose[tailJoint * 4] - cx) * k, ay = cy + (pose[tailJoint * 4 + 1] - cy) * k;
-    const bx = cx + (pose[n * 4] - cx) * k, by = cy + (pose[n * 4 + 1] - cy) * k;
+    const ax = cx + (pose[tailJoint * 4] - cx) * k, ay = cy + (pose[tailJoint * 4 + 1] - cy) * k + dy;
+    const bx = cx + (pose[n * 4] - cx) * k, by = cy + (pose[n * 4 + 1] - cy) * k + dy;
     const len = Math.hypot(ax - bx, ay - by), sourceWidth = (BODY.nose - tailJoint * SEG_UNITS - BODY.left) * ppu;
     ctx.save(); ctx.translate(bx, by); ctx.rotate(Math.atan2(ay - by, ax - bx));
     ctx.drawImage(img, 0, 0, sourceWidth, img.height, -2 * s * k, -hh, len + 2 * s * k + .6, hh * 2);
@@ -1119,7 +1119,10 @@ void main(){
       plant(layer, def, x, y, angle, sx, sy, bend, leaf, unit, color = WHITE) {
         if (!disposed) queue[layer].push(['p', def, x, y, angle, sx, sy, bend, leaf, color[3]]);
       },
-      fish(layer, cell, pose, s, cx, cy, k, color = WHITE) { if (!disposed && (layer === 'under' || layer === 'air') && fishCanvases[cell]) queue[layer].push(['f', fishCanvases[cell], Float32Array.from(pose), s, cx, cy, k, color[3]]); },
+      fish(layer, cell, pose, s, cx, cy, k, color = WHITE, fog, dx = 0, dy = 0) {
+        if (!disposed && (layer === 'under' || layer === 'air') && fishCanvases[cell])
+          queue[layer].push(['f', fishCanvases[cell], Float32Array.from(pose), s, cx, cy, k, color[3], dx, dy]);
+      },
       render(time, dt, env) {
         if (disposed) return false;
         ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0); ctx.clearRect(0, 0, state.w, state.h);
@@ -1143,7 +1146,7 @@ void main(){
                 }
               } else ctx.drawImage(def.canvas, -def.px * def.canvas.width, -def.py * def.canvas.height);
               ctx.restore();
-            } else drawStrip2D(ctx, q[1], q[2], q[3], q[4], q[5], q[6]);
+            } else drawStrip2D(ctx, q[1], q[2], q[3], q[4], q[5], q[6], false, q[8] || 0);
           }
           queue[l].length = 0;
           if (l === 'under' && floatMask) {

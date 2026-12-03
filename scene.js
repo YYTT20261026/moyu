@@ -2167,7 +2167,11 @@
       // f.leap 已是一条独立完成的平滑弧线（core.js 的 wfArc），不要再乘摆尾相位：
       // 那样鱼会随每次摆尾上下抖动，一秒弹好几次，看起来像触电而不是跃起。
       const leap = Math.max(0, f.leap || 0) * 26 * this.scale;
-      const lift = override?.lift || leap, by = cy - lift;
+      const lift = override?.lift || leap;
+      // 鱼身必须整体平移，不能只把 cy 抬高：pose 的脊骨点是绕原始位置算的绝对像素，
+      // gl.js 里 Y = cy + (py - cy)*k，抬高 cy 会把鱼"缩放"到新中心，k≈0.76 时
+      // 26px 的抬升只剩 6px 位移——这就是跃起一直看不出来的真正原因。
+      // 把 cy 留在原处，改由 dy 平移（dy 在 gl.js 里是直接加在最终 Y 上的）。
       const finLayer = override?.layer || 'under';
       const finFog = override ? [look.water[0], look.water[1], look.water[2], .04] : fog;
       // Eased, not switched: the fanning fades out as the fish picks up thrust, so it never pops on and off.
@@ -2192,7 +2196,7 @@
       // painted water is strongly teal, and a full-strength vermilion skipped off its surface like a
       // sticker; easing the warm channel ties the fish into the water it swims in.
       const bodyTint = p && !override ? [.91, .96, 1, 1] : undefined;
-      R.fish(finLayer, cell, pose, s, cx, by, k, bodyTint, outFog, 0, 0, this.bodyLight(f));
+      R.fish(finLayer, cell, pose, s, cx, cy, k, bodyTint, outFog, 0, -lift, this.bodyLight(f));
     }
     draw(settings) {
       const R = this.R, look = this.look, { w, h, scale } = this, sim = this.sim;
