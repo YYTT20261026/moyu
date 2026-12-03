@@ -1242,7 +1242,9 @@
       // so the target rate is low-passed: the beat frequency has to change smoothly or the tail visibly stutters.
       // 挣扎强度走渐入渐出的包络：摆尾频率与幅度随 effort 平滑涨落，不再瞬间开关式抽动。
       const effort=upFall?(f.wfEffort||0):0;
-      const rateGoal=.35+f.thrust*.5+bl*2.2+Math.abs(f.turn)*.45+flow*1.1+effort*f.wfRate*2.6;
+      // 上行是艰难的大摆幅 crawl：每一次摆尾要看着费劲，不能像高频抖动。
+      // 只在整个目标频率上乘 0.72，下游和四季池塘的节奏不变，爆发里的渐快仍在。
+      const rateGoal=(.35+f.thrust*.5+bl*2.2+Math.abs(f.turn)*.45+flow*1.1+effort*f.wfRate*2.6)*(upFall?.72:1);
       const prevRate=Number.isFinite(f.phaseRate)?f.phaseRate:rateGoal;
       f.phaseRate=prevRate+(rateGoal-prevRate)*Math.min(1,dt*3.5);
       f.phase=(f.phase+dt*TAU*f.phaseRate)%(TAU*1000);
@@ -1250,7 +1252,9 @@
       // speed: thrust drops to almost nothing in steady gliding, and tying the beat to thrust alone
       // left her as straight as a stick between strokes. Speed is the reliable signal here.
       const beating=clamp(bl/.5,0,1);
-      const ampGoal=clamp(.12+.5*beating+.38*f.thrust*Math.min(1,.5+bl*.6)+Math.min(.4,Math.abs(f.turn)*.25)+flow*.18+effort*.46,0,1.2);
+      // 频率降下来后，同样时间里的推进要靠更深的摆幅补回来：上行允许摆到 1.6，
+      // 普通水域仍卡在 1.2，免得四季池塘的鱼看着像在抽。
+      const ampGoal=clamp(.12+.5*beating+.38*f.thrust*Math.min(1,.5+bl*.6)+Math.min(.4,Math.abs(f.turn)*.25)+flow*(upFall?.28:.18)+effort*(upFall?.68:.46),0,upFall?1.6:1.2);
       f.amp+=(ampGoal-f.amp)*Math.min(1,dt*4);
       x+=Math.cos(f.angle)*f.v*dt;y+=Math.sin(f.angle)*f.v*dt;
       if(this.habitat&&!this.isWater(x,y,this.fishMargin(f))){
