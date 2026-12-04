@@ -1309,6 +1309,17 @@ window.pondControl={
   state(){return{season:settings.season,weather:settings.weather,night:settings.night,autoWeather:settings.autoWeather,feedMode,soundOn:panelMode?settings.soundOn:sound.active,paused,cardCollapsed:cardFolded,cardHidden};}
 };
 window.__pondDebug={get scene(){return scene},get simulation(){return simulation},get renderer(){return renderer}};
+// macOS 宿主在别的应用做窗口动画时会短暂收不到 rAF。给它一个时钟读数和一条强制走一帧的路：
+// 只在真的停滞时调用，正常 30/60fps 下宿主不会插入额外帧。
+function kickFrame(){
+  if(appDisposed||paused||(!renderer&&!(panelMode&&previewCanvas))||(document.hidden&&pondFrameReady))return false;
+  if(frameHandle){cancelAnimationFrame(frameHandle);frameHandle=0;}
+  frameStarted=true;last=0;nextFrameAt=0;   // 不追补停滞期间的时间
+  frame(performance.now());
+  return true;
+}
+window.__pondFrameProbe=()=>({t:time,paused:!!paused,ready:!!pondFrameReady,hidden:!!document.hidden,raf:!!frameHandle});
+window.__pondKickFrame=kickFrame;
 window.__pondReady=true;
 window.dispatchEvent(new Event('pond-ready'));
 // The Windows host reports a tap in raw device px: once the wallpaper window lives inside the desktop,

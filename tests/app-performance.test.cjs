@@ -27,6 +27,21 @@ test('面板启动不解码底图、不创建渲染器或完整精灵，设置�
   p.context.raw=JSON.stringify(save);p.run('window.__pondSync(raw)');assert.equal(p.run('simulation.fish[0].name'),'同步鱼');assert.equal(p.run('settings.season'),'summer');assert.equal(p.counts.renderers,0);
   assert.deepEqual([p.nodes.get('#labels').width,p.nodes.get('#labels').height],[1,1]);
 });
+test('原生帧探针可读动画时钟并强制唤醒停滞帧',async()=>{
+  const p=page('corner');await new Promise(resolve=>setImmediate(resolve));
+  const probe=p.run('window.__pondFrameProbe()');
+  assert.equal(probe.paused,false);assert.equal(probe.ready,true);assert.ok(probe.t>=0);
+  const frames=p.counts.frames;
+  assert.equal(p.run('window.__pondKickFrame()'),true,'未暂停时应能强制走一帧');
+  assert.ok(p.counts.frames>frames,'唤醒必须真的渲染');
+  p.run('setPausedState(true)');
+  assert.equal(p.run('window.__pondKickFrame()'),false,'暂停时不能被宿主唤醒');
+  p.run('disposePage()');
+  const mac=fs.readFileSync(require.resolve('../native/macos/main.swift'),'utf8');
+  assert.match(mac,/startFrameWatch\(\)/);
+  assert.match(mac,/window\.__pondKickFrame/);
+  assert.match(mac,/t - last\.t < 0\.05/,'连续约一秒不推进才唤醒');
+});
 test('file:// 客户端始终用同源内嵌视频，图片探测结果不再让底图退回静帧',async()=>{
   const video={dataset:{src:'assets/dragon-scene.mp4'},_src:null,preload:'none',played:0,paused:false,
     getAttribute(k){return k==='src'?this._src:null;},set src(v){this._src=v;},get src(){return this._src;},

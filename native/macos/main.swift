@@ -106,6 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var settingsView: WKWebView?
   private var statusItem: NSStatusItem?
   private var refresh: Timer?
+  private var frameWatch: Timer?
+  private var probeState: [ObjectIdentifier: (t: Double, at: TimeInterval)] = [:]
   private var spaceSwitchWork: DispatchWorkItem?
   private var occluder: NSWindow?  // selftest only: a window covering the pond
   private var screenSignature = ""
@@ -134,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     buildMainMenu()
     buildStatusItem()
     rebuildWallpaper()
+    startFrameWatch()
     // Follow the cursor as it moves, so a control takes a click the moment the pointer reaches it.
     // (Watching mouse movement needs no special permission, unlike watching keys.)
     mouseMonitors = [
@@ -211,6 +214,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     refresh = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
       guard let self, self.needsRectPolling else { return }
       self.refreshRects()
+    }
+  }
+
+  // Some macOS window animations stop WebKit's rAF callbacks for a second or two even though the
+  // page is visible. Watch the page's own animation clock; if it stops advancing, ask the page to
+  // render one frame directly. The probe is asynchronous, so it never blocks the window animation.
+  private func startFrameWatch() {
+    frameWatch?.invalidate()
+    frameWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+      self?.probeFrameWatch()
+    }
+  }
+
+  private func probeFrameWatch() {
+    let now = ProcessInfo.processInfo.systemUptime
+    for pane in wallpaper {
+      let key = ObjectIdentifier(pane.webView)
+      pane.webView.evaluateJavaScript("window.__pondFrameProbe && window.__pondFrameProbe()") { [weak self] result, _ in
+        guard let self, let info = result as? [String: Any] else { return }
+        guard let t = (info["t"] as? NSNumber)?.doubleValue else { return }
+        // A paused or genuinely hidden pond is supposed to be still; don't kick it, just resync.
+        if info["paused"] as? Bool == true || info["hidden"] as? Bool == true {
+          self.probeState[key] = (t, now)
+          return
+        }
+        if let last = self.probeState[key], t - last.t < 0.05, now - last.at >= 0.9 {
+          pane.webView.evaluateJavaScript("window.__pondKickFrame && window.__pondKickFrame()") { _, _ in }
+        }
+        self.probeState[key] = (t, now)
+      }
     }
   }
 
@@ -429,6 +462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     refresh?.invalidate()
     for pane in wallpaper { pane.overlay.close(); pane.window.close() }
     wallpaper.removeAll()
+    probeState.removeAll()
     // BICHI_DEBUG_LEVEL=1 floats the wallpaper above normal apps, for looking at it on a cluttered desktop.
     let debug = ProcessInfo.processInfo.environment["BICHI_DEBUG_LEVEL"] == "1"
     // One pond on the menu-bar screen, one per screen, or one continuous pond across every display.
