@@ -55,31 +55,16 @@ final class ClickCatcher: NSView {
 }
 
 // One screen's wallpaper: the pond page, the click catcher above the desktop icons, and what the page reports.
-// The wallpaper picture is presented by this native layer, not by WebKit's own compositor.
-// A WKWebView keeps running the pond (and answering clicks), while snapshots are pushed here so a
-// window-server animation that freezes WebKit's layer cannot freeze the visible desktop.
-final class SnapshotView: NSView {
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    wantsLayer = true
-    layer?.contentsGravity = .resizeAspectFill
-    layer?.isOpaque = true
-    layer?.backgroundColor = NSColor.clear.cgColor
-  }
-  required init?(coder: NSCoder) { super.init(coder: coder) }
-}
-
 final class Pane {
-  let window: WallpaperWindow, webView: WKWebView, overlay: NSWindow, catcher: ClickCatcher, snapshot: SnapshotView
+  let window: WallpaperWindow, webView: WKWebView, overlay: NSWindow, catcher: ClickCatcher
   // Screen coordinates. "shared" gives one pane the union of every screen instead of a single NSScreen.
   let frame: NSRect
   var rects: [CGRect] = []  // the pond's controls, in screen coordinates
   var hot = false  // cursor over a control: the catcher takes the mouse
   var dragging = false  // the card is being moved: keep the catcher taking the mouse off-control
   var modal = false  // a panel is open: the whole wallpaper is lifted above the icons and takes the keyboard
-  var snapshotBusy = false
-  init(window: WallpaperWindow, webView: WKWebView, overlay: NSWindow, catcher: ClickCatcher, snapshot: SnapshotView, frame: NSRect) {
-    self.window = window; self.webView = webView; self.overlay = overlay; self.catcher = catcher; self.snapshot = snapshot; self.frame = frame
+  init(window: WallpaperWindow, webView: WKWebView, overlay: NSWindow, catcher: ClickCatcher, frame: NSRect) {
+    self.window = window; self.webView = webView; self.overlay = overlay; self.catcher = catcher; self.frame = frame
   }
 }
 
@@ -123,7 +108,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var statusItem: NSStatusItem?
   private var refresh: Timer?
   private var frameWatch: Timer?
-  private var snapshotTimer: Timer?
   private var repaintHeartbeat: Timer?
   private var lastHeartbeatAt: TimeInterval = 0
   private var repaintPulse: Timer?
@@ -167,7 +151,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     rebuildWallpaper()
     startFrameWatch()
     startRepaintHeartbeat()
-    startSnapshotPresenter()
     frameLog("startup")
     // Follow the cursor as it moves, so a control takes a click the moment the pointer reaches it.
     // (Watching mouse movement needs no special permission, unlike watching keys.)
@@ -270,30 +253,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     refresh = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
       guard let self, self.needsRectPolling else { return }
       self.refreshRects()
-    }
-  }
-
-  // Push fresh WebKit snapshots into a native layer at 20fps. While another app is frontmost this
-  // layer replaces WebKit's own compositor as the visible picture; when a panel opens we hide it so
-  // the WKWebView can receive real mouse and keyboard events.
-  private func startSnapshotPresenter() {
-    snapshotTimer?.invalidate()
-    snapshotTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
-      guard let self else { return }
-      for pane in self.wallpaper {
-        let visible = !NSApp.isActive && !pane.modal
-        pane.snapshot.isHidden = !visible
-        guard visible, !pane.snapshotBusy else { continue }
-        pane.snapshotBusy = true
-        pane.webView.takeSnapshot(with: nil) { [weak pane] image, _ in
-          guard let pane else { return }
-          let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-          DispatchQueue.main.async {
-            pane.snapshot.layer?.contents = cg
-            pane.snapshotBusy = false
-          }
-        }
-      }
     }
   }
 
@@ -545,7 +504,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard pane.modal != open else { return }
     pane.modal = open
     if open {
-      pane.snapshot.isHidden = true
       pane.overlay.orderOut(nil)
       pane.window.level = Self.aboveDesktop
       pane.window.ignoresMouseEvents = false
@@ -659,15 +617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       window.ignoresMouseEvents = true
       window.title = "MoYu Wallpaper"
       let view = newWebView(dockInset: target.dock, wallpaper: true)
-      let container = NSView(frame: target.frame)
-      view.frame = container.bounds
-      view.autoresizingMask = [.width, .height]
-      container.addSubview(view)
-      let snapshot = SnapshotView(frame: container.bounds)
-      snapshot.autoresizingMask = [.width, .height]
-      snapshot.isHidden = true
-      container.addSubview(snapshot)
-      window.contentView = container
+      window.contentView = view
       window.orderFrontRegardless()
 
       let overlay = ClickOverlayWindow(contentRect: target.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -689,7 +639,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
       overlay.contentView = catcher
       overlay.orderFrontRegardless()
-      wallpaper.append(Pane(window: window, webView: view, overlay: overlay, catcher: catcher, snapshot: snapshot, frame: target.frame))
+      wallpaper.append(Pane(window: window, webView: view, overlay: overlay, catcher: catcher, frame: target.frame))
     }
     startRectPolling()
     refreshRects()   // one reading up front: later polls can skip while another app is frontmost
