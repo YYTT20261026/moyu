@@ -1,8 +1,6 @@
 // MoYu · macOS 桌面动态壁纸
-// Borderless windows just below ordinary app windows render the pond on every space of every screen.
-// Desktop-level windows stop compositing during another app's minimize/restore animation on macOS;
-// living at normal-2 keeps WebKit painting through the animation, at the cost of covering desktop icons.
-// A transparent window above the desktop icons passes clicks on the
+// Borderless windows one level above the desktop picture (below the icons) render the pond
+// on every space of every screen; a transparent window above the desktop icons passes clicks on the
 // pond's own controls through to it. A menu-bar item controls the app, and a normal window
 // opens the pond for interaction and settings. All web views share one local-storage store,
 // and every save one of them makes is passed straight on to the others, so they stay in step.
@@ -90,12 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var holdWork: DispatchWorkItem?
   private var holdSent = false
   private var holdPoint = NSPoint.zero
-  // Desktop-level windows fall out of WindowServer compositing during another app's window animation.
-  // normal-2 is still below every app window, but is composited like a normal window, so the pond keeps
-  // painting. Set BICHI_DESKTOP_LEVEL=1 to restore the old below-icons level (and the old freeze).
-  static let wallpaperLevel: NSWindow.Level = ProcessInfo.processInfo.environment["BICHI_DESKTOP_LEVEL"] == "1"
-    ? NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
-    : NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 2)
+  // The wallpaper's own level, just above the desktop picture; and the level just below ordinary app windows,
+  // above Finder's desktop, the icons and desktop widgets, for the click catcher and for a wallpaper with a panel open.
+  // Raising this to normal-2 was tested and did not change the window-animation freeze, so keep icons visible.
+  static let wallpaperLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
   static let aboveDesktop = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
   // Stage Manager animates ordinary windows (shrink/reorder) on every space switch. The pond is a
   // system overlay, not a document window: these flags keep both full-screen WebViews out of that
@@ -113,9 +109,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var refresh: Timer?
   private var frameWatch: Timer?
   private var repaintHeartbeat: Timer?
+  private var lastHeartbeatAt: TimeInterval = 0
   private var repaintPulse: Timer?
   private var frontChangeAt: TimeInterval = 0
   private var renderActivity: NSObjectProtocol?
+  private let frameLogPath = "/private/tmp/moyu-frame.log"
+  private let frameLogEnablePath = "/private/tmp/moyu-frame-enabled"
   private let windowQueryQueue = DispatchQueue(label: "MoYu.windowQuery", qos: .userInitiated)
   private var probeState: [ObjectIdentifier: (t: Double, at: TimeInterval)] = [:]
   private var spaceSwitchWork: DispatchWorkItem?
@@ -152,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     rebuildWallpaper()
     startFrameWatch()
     startRepaintHeartbeat()
+    frameLog("startup")
     // Follow the cursor as it moves, so a control takes a click the moment the pointer reaches it.
     // (Watching mouse movement needs no special permission, unlike watching keys.)
     mouseMonitors = [
@@ -256,13 +256,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
+  // The presence of /private/tmp/moyu-frame-enabled writes a small trace so the freeze can be
+  // reproduced without a human watching the desktop. The marker is absent in the shipped app.
+  private func frameLog(_ line: String) {
+    guard FileManager.default.fileExists(atPath: frameLogEnablePath) else { return }
+    let text = "\(String(format: "%.3f", Date().timeIntervalSince1970)) \(line)\n"
+    if let handle = FileHandle(forWritingAtPath: frameLogPath) {
+      handle.seekToEndOfFile()
+      handle.write(Data(text.utf8))
+      handle.closeFile()
+    } else {
+      try? text.write(toFile: frameLogPath, atomically: false, encoding: .utf8)
+    }
+  }
+
   // A single minimize after the desktop has been idle still freezes, but repeatedly clicking
   // minimize/restore never does: the native repaint keeps WebKit warm. Keep a low-frequency layer
   // heartbeat whenever another app is frontmost, and raise it during an animation below.
   private func startRepaintHeartbeat() {
     repaintHeartbeat?.invalidate()
     repaintHeartbeat = Timer.scheduledTimer(withTimeInterval: 1.0 / 10, repeats: true) { [weak self] _ in
-      guard let self, !NSApp.isActive else { return }
+      guard let self else { return }
+      let now = ProcessInfo.processInfo.systemUptime
+      if self.lastHeartbeatAt > 0, now - self.lastHeartbeatAt > 0.35 {
+        self.frameLog("main-gap \(String(format: "%.2f", now - self.lastHeartbeatAt))")
+      }
+      self.lastHeartbeatAt = now
+      guard !NSApp.isActive else { return }
       for pane in self.wallpaper { pane.webView.layer?.setNeedsDisplay() }
     }
   }
@@ -273,6 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // Animation keeps committing the pond while WebKit's own scheduling is suspended.
   private func beginFrontAppTransition() {
     frontChangeAt = ProcessInfo.processInfo.systemUptime
+    frameLog("front-change pulse=on")
     repaintPulse?.invalidate()
     repaintPulse = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
       guard let self else { return }
@@ -300,20 +321,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func probeFrameWatch() {
     let now = ProcessInfo.processInfo.systemUptime
-    // The native repaint pulse owns the animation window. Resume frame probing only after it.
-    guard now - frontChangeAt >= 1.6 else { return }
+    // The native repaint pulse owns the animation window. Resume frame probing only after it,
+    // except in diagnostic mode, where measuring the stall matters more than avoiding the call.
+    guard now - frontChangeAt >= 1.6 || FileManager.default.fileExists(atPath: frameLogEnablePath) else { return }
     for pane in wallpaper {
       let key = ObjectIdentifier(pane.webView)
       pane.webView.evaluateJavaScript("window.__pondFrameProbe && window.__pondFrameProbe()") { [weak self] result, _ in
         guard let self, let info = result as? [String: Any] else { return }
         guard let t = (info["t"] as? NSNumber)?.doubleValue else { return }
+        if FileManager.default.fileExists(atPath: frameLogEnablePath) {
+          let previous = self.probeState[key]?.t ?? t
+          self.frameLog("probe t=\(String(format: "%.2f", t)) dt=\(String(format: "%.2f", t - previous)) paused=\(info["paused"] as? Bool ?? false) hidden=\(info["hidden"] as? Bool ?? false)")
+        }
         // A paused or genuinely hidden pond is supposed to be still; don't kick it, just resync.
         if info["paused"] as? Bool == true || info["hidden"] as? Bool == true {
           self.probeState[key] = (t, now)
           return
         }
         if let last = self.probeState[key], t - last.t < 0.05, now - last.at >= 0.9 {
-          pane.webView.evaluateJavaScript("window.__pondKickFrame && window.__pondKickFrame()") { _, _ in }
+          self.frameLog("stall dt=\(String(format: "%.3f", t - last.t)) age=\(String(format: "%.2f", now - last.at))")
+          pane.webView.evaluateJavaScript("window.__pondKickFrame && window.__pondKickFrame()") { result, _ in
+            self.frameLog("kick=\(String(describing: result ?? "nil"))")
+          }
         }
         self.probeState[key] = (t, now)
       }
