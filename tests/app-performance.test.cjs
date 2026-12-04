@@ -46,6 +46,8 @@ test('原生帧探针与窗口动画原生重绘可读动画时钟并强制唤�
   assert.match(mac,/beginActivity\(/,'阻止 App Nap 在窗口动画期间降权');
   assert.match(mac,/windowQueryQueue\.async/,'窗口枚举不能阻塞全局鼠标监听');
   assert.match(mac,/CGWindowListCopyWindowInfo/,'仍要判断点击是否落在其他 App 窗口上');
+  assert.match(mac,/config\.preferences\.inactiveSchedulingPolicy = \.none/,'必须在 WebView 创建前关闭挂起策略');
+  assert.match(mac,/didDeactivateApplicationNotification/,'最小化要从失活通知开始触发原生重绘');
 });
 test('file:// 客户端始终用同源内嵌视频，图片探测结果不再让底图退回静帧',async()=>{
   const video={dataset:{src:'assets/dragon-scene.mp4'},_src:null,preload:'none',played:0,paused:false,

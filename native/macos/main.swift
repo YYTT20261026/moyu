@@ -187,13 +187,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     ) { [weak self] _ in self?.spaceDidChange() }
     // Minimizing or restoring another app runs a WindowServer animation. WebKit pauses drawing during
     // it and our own WebKit calls make that pause worse, so start a short native repaint pulse instead.
-    NSWorkspace.shared.notificationCenter.addObserver(
-      forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-    ) { [weak self] note in
-      guard let self else { return }
-      let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-      guard app?.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
-      self.beginFrontAppTransition()
+    // Restore announces itself when the app activates. Minimize is the opposite: the front app
+    // deactivates at the start of the animation, while Finder's activation may only arrive after it
+    // has finished. Watch both, or the minimize pulse starts far too late to help.
+    for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didDeactivateApplicationNotification] {
+      NSWorkspace.shared.notificationCenter.addObserver(
+        forName: name, object: nil, queue: .main
+      ) { [weak self] note in
+        guard let self else { return }
+        let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        guard app?.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
+        self.beginFrontAppTransition()
+      }
     }
     // Nobody sees the pond while the displays sleep or another user is logged in: stop drawing it.
     let ws = NSWorkspace.shared.notificationCenter
@@ -475,6 +480,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // wrongly treats it as hidden — the pond then stutters while another app is in front. Opt the
   // wallpaper views out of that heuristic; the app already handles visibility itself via applyPause.
   private func disableOcclusionThrottling(_ view: WKWebView) {
+    // newWebView sets inactiveSchedulingPolicy before creation; keep the late assignment too in case
+    // WebKit picks up a preferences change on an existing view.
     if #available(macOS 14.0, *) { view.configuration.preferences.inactiveSchedulingPolicy = .none }
     // KVC reaches WebKit's internal setting, and some SDKs also expose the private setter. Use
     // both: occlusion detection is what makes a wallpaper behind other windows stop its frames.
@@ -487,6 +494,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .default()
     config.applicationNameForUserAgent = "BichiKoiPond/1.1"
+    // WebKit snapshots this preference when the WebView is created. Setting it afterwards (as the
+    // older disableOcclusionThrottling did) is too late: the WebContent process still inherits
+    // .suspend and stops rAF, video and Web Audio during another app's window animation.
+    if #available(macOS 14.0, *) { config.preferences.inactiveSchedulingPolicy = .none }
     config.userContentController.add(WeakScriptHandler(self), name: "pond")
     config.userContentController.add(WeakScriptHandler(self), name: "pondUI")
     if dockInset > 0 {
