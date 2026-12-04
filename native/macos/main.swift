@@ -283,7 +283,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
       self.lastHeartbeatAt = now
       guard !NSApp.isActive else { return }
-      for pane in self.wallpaper { pane.webView.layer?.setNeedsDisplay() }
+      for pane in self.wallpaper {
+        pane.webView.layer?.setNeedsDisplay()
+        pane.window.displayIfNeeded()
+      }
     }
   }
 
@@ -305,6 +308,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       for pane in self.wallpaper {
         pane.webView.setNeedsDisplay(pane.webView.bounds)
         pane.webView.layer?.setNeedsDisplay()
+        // setNeedsDisplay only marks a layer dirty. During another app's animation WebKit sometimes
+        // never gets around to committing it, so force the layer and the window to display now.
+        pane.webView.layer?.display()
+        pane.window.display()
       }
     }
   }
