@@ -107,6 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var statusItem: NSStatusItem?
   private var refresh: Timer?
   private var frameWatch: Timer?
+  private var repaintPulse: Timer?
+  private var frontChangeAt: TimeInterval = 0
+  private var renderActivity: NSObjectProtocol?
   private var probeState: [ObjectIdentifier: (t: Double, at: TimeInterval)] = [:]
   private var spaceSwitchWork: DispatchWorkItem?
   private var occluder: NSWindow?  // selftest only: a window covering the pond
@@ -133,6 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
+    // The pond is a permanently visible desktop surface. Keep the host and its WebContent process
+    // out of App Nap, or another app's minimize/restore animation can demote them for a second.
+    renderActivity = ProcessInfo.processInfo.beginActivity(
+      options: [.userInitiated], reason: "Keep the desktop pond rendering during window animations")
     buildMainMenu()
     buildStatusItem()
     rebuildWallpaper()
@@ -171,6 +178,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.spaceDidChange() }
+    // Minimizing or restoring another app runs a WindowServer animation. WebKit pauses drawing during
+    // it and our own WebKit calls make that pause worse, so start a short native repaint pulse instead.
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      guard let self else { return }
+      let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      guard app?.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
+      self.beginFrontAppTransition()
+    }
     // Nobody sees the pond while the displays sleep or another user is logged in: stop drawing it.
     let ws = NSWorkspace.shared.notificationCenter
     for (name, asleep) in [
@@ -204,6 +221,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // freezing until the animation finishes. Poll only when the desktop (or our own UI) can use it.
   private var needsRectPolling: Bool {
     if NSApp.isActive || wallpaper.contains(where: { $0.modal || $0.hot || $0.dragging }) { return true }
+    // Finder usually becomes frontmost while another app minimizes. Don't make a WebKit call in
+    // that window: it waits on the same compositor that is busy with the window animation.
+    if ProcessInfo.processInfo.systemUptime - frontChangeAt < 1.6 { return false }
     guard let front = NSWorkspace.shared.frontmostApplication else { return true }
     return front.bundleIdentifier == "com.apple.finder"
   }
@@ -214,6 +234,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     refresh = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
       guard let self, self.needsRectPolling else { return }
       self.refreshRects()
+    }
+  }
+
+  // A front-app change means a window is about to animate (minimize, restore, mission control).
+  // Stop asking WebKit for rects or probe frames during that window: those calls queue behind the
+  // very compositor that is busy animating. Drive the WebView layer natively instead, so Core
+  // Animation keeps committing the pond while WebKit's own scheduling is suspended.
+  private func beginFrontAppTransition() {
+    frontChangeAt = ProcessInfo.processInfo.systemUptime
+    repaintPulse?.invalidate()
+    repaintPulse = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+      guard let self else { return }
+      guard ProcessInfo.processInfo.systemUptime - self.frontChangeAt < 2.0 else {
+        self.repaintPulse?.invalidate()
+        self.repaintPulse = nil
+        return
+      }
+      for pane in self.wallpaper {
+        pane.webView.setNeedsDisplay(pane.webView.bounds)
+        pane.webView.layer?.setNeedsDisplay()
+      }
     }
   }
 
@@ -229,6 +270,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func probeFrameWatch() {
     let now = ProcessInfo.processInfo.systemUptime
+    // The native repaint pulse owns the animation window. Resume frame probing only after it.
+    guard now - frontChangeAt >= 1.6 else { return }
     for pane in wallpaper {
       let key = ObjectIdentifier(pane.webView)
       pane.webView.evaluateJavaScript("window.__pondFrameProbe && window.__pondFrameProbe()") { [weak self] result, _ in
@@ -415,8 +458,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // wallpaper views out of that heuristic; the app already handles visibility itself via applyPause.
   private func disableOcclusionThrottling(_ view: WKWebView) {
     if #available(macOS 14.0, *) { view.configuration.preferences.inactiveSchedulingPolicy = .none }
-    // WKWebView exposes this as a KVC property, not as a declared method: responds(to:) returns
-    // false for it, so checking that first silently skipped the whole fix. Set it directly.
+    // KVC reaches WebKit's internal setting, and some SDKs also expose the private setter. Use
+    // both: occlusion detection is what makes a wallpaper behind other windows stop its frames.
+    let setter = Selector(("_setWindowOcclusionDetectionEnabled:"))
+    if view.responds(to: setter) { view.perform(setter, with: false) }
     view.setValue(false, forKey: "windowOcclusionDetectionEnabled")
   }
 

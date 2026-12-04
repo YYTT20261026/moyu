@@ -27,7 +27,7 @@ test('面板启动不解码底图、不创建渲染器或完整精灵，设置�
   p.context.raw=JSON.stringify(save);p.run('window.__pondSync(raw)');assert.equal(p.run('simulation.fish[0].name'),'同步鱼');assert.equal(p.run('settings.season'),'summer');assert.equal(p.counts.renderers,0);
   assert.deepEqual([p.nodes.get('#labels').width,p.nodes.get('#labels').height],[1,1]);
 });
-test('原生帧探针可读动画时钟并强制唤醒停滞帧',async()=>{
+test('原生帧探针与窗口动画原生重绘可读动画时钟并强制唤醒停滞帧',async()=>{
   const p=page('corner');await new Promise(resolve=>setImmediate(resolve));
   const probe=p.run('window.__pondFrameProbe()');
   assert.equal(probe.paused,false);assert.equal(probe.ready,true);assert.ok(probe.t>=0);
@@ -41,6 +41,9 @@ test('原生帧探针可读动画时钟并强制唤醒停滞帧',async()=>{
   assert.match(mac,/startFrameWatch\(\)/);
   assert.match(mac,/window\.__pondKickFrame/);
   assert.match(mac,/t - last\.t < 0\.05/,'连续约一秒不推进才唤醒');
+  assert.match(mac,/beginFrontAppTransition\(\)/,'前台切换时启动原生重绘脉冲');
+  assert.match(mac,/setNeedsDisplay/,'原生层强制 WebView 图层提交');
+  assert.match(mac,/beginActivity\(/,'阻止 App Nap 在窗口动画期间降权');
 });
 test('file:// 客户端始终用同源内嵌视频，图片探测结果不再让底图退回静帧',async()=>{
   const video={dataset:{src:'assets/dragon-scene.mp4'},_src:null,preload:'none',played:0,paused:false,
