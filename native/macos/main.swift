@@ -195,11 +195,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   })()
   """
 
+  // The wallpaper sits behind every app. While another app is frontmost and the pointer is nowhere
+  // near our controls, asking WebKit for control rects buys nothing — and during a minimize/restore
+  // window animation that synchronous evaluation waits on the compositor, which shows up as the pond
+  // freezing until the animation finishes. Poll only when the desktop (or our own UI) can use it.
+  private var needsRectPolling: Bool {
+    if NSApp.isActive || wallpaper.contains(where: { $0.modal || $0.hot || $0.dragging }) { return true }
+    guard let front = NSWorkspace.shared.frontmostApplication else { return true }
+    return front.bundleIdentifier == "com.apple.finder"
+  }
+
   // Keep the rect polling in one place so a space switch can stop and restart it cleanly.
   private func startRectPolling() {
     refresh?.invalidate()
     refresh = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-      self?.refreshRects()
+      guard let self, self.needsRectPolling else { return }
+      self.refreshRects()
     }
   }
 
@@ -471,6 +482,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       wallpaper.append(Pane(window: window, webView: view, overlay: overlay, catcher: catcher, frame: target.frame))
     }
     startRectPolling()
+    refreshRects()   // one reading up front: later polls can skip while another app is frontmost
   }
 
   private static func currentScreenSignature() -> String {
