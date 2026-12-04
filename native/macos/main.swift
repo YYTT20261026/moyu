@@ -110,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var repaintPulse: Timer?
   private var frontChangeAt: TimeInterval = 0
   private var renderActivity: NSObjectProtocol?
+  private let windowQueryQueue = DispatchQueue(label: "MoYu.windowQuery", qos: .userInitiated)
   private var probeState: [ObjectIdentifier: (t: Double, at: TimeInterval)] = [:]
   private var spaceSwitchWork: DispatchWorkItem?
   private var occluder: NSWindow?  // selftest only: a window covering the pond
@@ -148,26 +149,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // (Watching mouse movement needs no special permission, unlike watching keys.)
     mouseMonitors = [
       NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp]) { [weak self] event in
+        guard let self else { return }
         switch event.type {
         case .leftMouseDown:
-          self?.pointerDown = true
-          self?.handleDesktopClick(at: NSEvent.mouseLocation)
+          self.pointerDown = true
+          self.handleDesktopClick(at: NSEvent.mouseLocation)
         case .leftMouseUp:
-          self?.pointerDown = false
-          self?.holdWork?.cancel()
-          self?.holdWork = nil
-          self?.pumpMouse()
+          self.pointerDown = false
+          self.holdWork?.cancel()
+          self.holdWork = nil
+          if ProcessInfo.processInfo.systemUptime - self.frontChangeAt >= 1.6 { self.pumpMouse() }
         default:
-          self?.pumpMouse()
+          // During a minimize/restore animation even a passive WebKit mouse event can queue behind
+          // the compositor. Hover state is cosmetic; skip it until the animation has settled.
+          guard ProcessInfo.processInfo.systemUptime - self.frontChangeAt >= 1.6 else { return }
+          self.pumpMouse()
         }
       } as Any,
       NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp]) { [weak self] e in
+        guard let self else { return e }
         if e.type == .leftMouseUp {
-          self?.pointerDown = false
-          self?.holdWork?.cancel()
-          self?.holdWork = nil
+          self.pointerDown = false
+          self.holdWork?.cancel()
+          self.holdWork = nil
         }
-        self?.pumpMouse(); return e
+        if ProcessInfo.processInfo.systemUptime - self.frontChangeAt >= 1.6 { self.pumpMouse() }
+        return e
       } as Any,
     ]
     NotificationCenter.default.addObserver(
@@ -355,9 +362,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Only an uncovered strip of the desktop is a tap. Requiring Finder to be frontmost used to
     // swallow every tap after a Stage Manager switch: the window server keeps the last app active
     // while the pointer is over the desktop, so the app that owns the click is not Finder.
-    guard !windowCovers(mouse) else { return }
     guard let pane = wallpaper.first(where: { $0.frame.contains(mouse) && !$0.modal }) else { return }
     guard !pane.rects.contains(where: { $0.contains(mouse) }) else { return }
+    let top = NSScreen.screens.first?.frame.maxY ?? 0
+    var ours = Set(wallpaper.flatMap { [$0.window.windowNumber, $0.overlay.windowNumber] })
+    if let interactive = settingsWindow { ours.insert(interactive.windowNumber) }
+    let ourPID = ProcessInfo.processInfo.processIdentifier
+    // CGWindowListCopyWindowInfo can wait for a minimize/restore animation to finish. This runs from
+    // a global mouse monitor on the main thread, so querying it synchronously freezes the pond.
+    windowQueryQueue.async { [weak self, weak pane] in
+      let covered = Self.windowCovers(mouse, top: top, ours: ours, ourPID: ourPID)
+      DispatchQueue.main.async { [weak self] in
+        guard let self, let pane, !covered, !pane.modal else { return }
+        self.deliverTap(at: mouse, on: pane)
+      }
+    }
+  }
+
+  private func deliverTap(at mouse: NSPoint, on pane: Pane) {
     let frame = pane.frame
     let x = mouse.x - frame.minX, y = frame.maxY - mouse.y
     let now = ProcessInfo.processInfo.systemUptime
@@ -393,16 +415,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// True when a window lies under this screen point, so the click belongs to that window and not to the
   /// desktop. The desktop picture and icons (below the normal window level) and the pond's own wallpaper and
   /// click catcher are left out: they are the wallpaper itself, not something covering it.
-  private func windowCovers(_ point: NSPoint) -> Bool {
-    guard let top = NSScreen.screens.first?.frame.maxY,
-      let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+  private static func windowCovers(_ point: NSPoint, top: CGFloat, ours: Set<Int>, ourPID: Int32) -> Bool {
+    guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
     else { return false }
     guard let list = windows as? [[String: Any]] else { return false }
     // CGWindow bounds measure from the top-left of the main screen, AppKit points from its bottom-left.
     let p = CGPoint(x: point.x, y: top - point.y)
-    var ours = Set(wallpaper.flatMap { [$0.window.windowNumber, $0.overlay.windowNumber] })
-    if let interactive = settingsWindow { ours.insert(interactive.windowNumber) }
-    let ourPID = ProcessInfo.processInfo.processIdentifier
     let systemOwners: Set<String> = ["WindowServer", "Dock", "ControlCenter", "NotificationCenter", "SystemUIServer"]
     for info in list {
       if ours.contains((info[kCGWindowNumber as String] as? NSNumber)?.intValue ?? -1) { continue }
