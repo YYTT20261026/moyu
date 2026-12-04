@@ -107,6 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var statusItem: NSStatusItem?
   private var refresh: Timer?
   private var frameWatch: Timer?
+  private var repaintHeartbeat: Timer?
   private var repaintPulse: Timer?
   private var frontChangeAt: TimeInterval = 0
   private var renderActivity: NSObjectProtocol?
@@ -145,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     buildStatusItem()
     rebuildWallpaper()
     startFrameWatch()
+    startRepaintHeartbeat()
     // Follow the cursor as it moves, so a control takes a click the moment the pointer reaches it.
     // (Watching mouse movement needs no special permission, unlike watching keys.)
     mouseMonitors = [
@@ -246,6 +248,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     refresh = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
       guard let self, self.needsRectPolling else { return }
       self.refreshRects()
+    }
+  }
+
+  // A single minimize after the desktop has been idle still freezes, but repeatedly clicking
+  // minimize/restore never does: the native repaint keeps WebKit warm. Keep a low-frequency layer
+  // heartbeat whenever another app is frontmost, and raise it during an animation below.
+  private func startRepaintHeartbeat() {
+    repaintHeartbeat?.invalidate()
+    repaintHeartbeat = Timer.scheduledTimer(withTimeInterval: 1.0 / 10, repeats: true) { [weak self] _ in
+      guard let self, !NSApp.isActive else { return }
+      for pane in self.wallpaper { pane.webView.layer?.setNeedsDisplay() }
     }
   }
 
