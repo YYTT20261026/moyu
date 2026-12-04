@@ -247,10 +247,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return front.bundleIdentifier == "com.apple.finder"
   }
 
+  // scheduledTimer installs the timer in the current run loop's .default mode only. Stage Manager
+  // drives its app-switch animation from another mode, so every native repaint/probe/rect timer we
+  // used to keep the pond alive was suspended exactly while the animation ran, then fired late.
+  // Register on .commonModes instead: the callbacks keep running through the animation and the
+  // invalidate() semantics at each call site stay the same.
+  private func commonTimer(_ interval: TimeInterval, _ body: @escaping (Timer) -> Void) -> Timer {
+    let timer = Timer(timeInterval: interval, repeats: true, block: body)
+    RunLoop.main.add(timer, forMode: .common)
+    return timer
+  }
+
   // Keep the rect polling in one place so a space switch can stop and restart it cleanly.
   private func startRectPolling() {
     refresh?.invalidate()
-    refresh = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+    refresh = commonTimer(0.25) { [weak self] _ in
       guard let self, self.needsRectPolling else { return }
       self.refreshRects()
     }
@@ -275,7 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // heartbeat whenever another app is frontmost, and raise it during an animation below.
   private func startRepaintHeartbeat() {
     repaintHeartbeat?.invalidate()
-    repaintHeartbeat = Timer.scheduledTimer(withTimeInterval: 1.0 / 10, repeats: true) { [weak self] _ in
+    repaintHeartbeat = commonTimer(1.0 / 10) { [weak self] _ in
       guard let self else { return }
       let now = ProcessInfo.processInfo.systemUptime
       if self.lastHeartbeatAt > 0, now - self.lastHeartbeatAt > 0.35 {
@@ -298,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     frontChangeAt = ProcessInfo.processInfo.systemUptime
     frameLog("front-change pulse=on")
     repaintPulse?.invalidate()
-    repaintPulse = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+    repaintPulse = commonTimer(1.0 / 30) { [weak self] _ in
       guard let self else { return }
       guard ProcessInfo.processInfo.systemUptime - self.frontChangeAt < 2.0 else {
         self.repaintPulse?.invalidate()
@@ -319,7 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // render one frame directly. The probe is asynchronous, so it never blocks the window animation.
   private func startFrameWatch() {
     frameWatch?.invalidate()
-    frameWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+    frameWatch = commonTimer(0.5) { [weak self] _ in
       self?.probeFrameWatch()
     }
   }
