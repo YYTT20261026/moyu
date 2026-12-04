@@ -49,6 +49,8 @@ test('原生帧探针与窗口动画原生重绘可读动画时钟并强制唤�
   assert.match(mac,/config\.preferences\.inactiveSchedulingPolicy = \.none/,'必须在 WebView 创建前关闭挂起策略');
   assert.match(mac,/didDeactivateApplicationNotification/,'最小化要从失活通知开始触发原生重绘');
   assert.match(mac,/startRepaintHeartbeat\(\)/,'空闲后首次切换也要用常驻低频重绘保温');
+  assert.match(mac,/NSWindow\.Level\.normal\.rawValue - 2/,'壁纸必须离开桌面层才能参与窗口动画合成');
+  assert.match(mac,/BICHI_DESKTOP_LEVEL/,'保留旧层级的对照开关');
 });
 test('file:// 客户端始终用同源内嵌视频，图片探测结果不再让底图退回静帧',async()=>{
   const video={dataset:{src:'assets/dragon-scene.mp4'},_src:null,preload:'none',played:0,paused:false,

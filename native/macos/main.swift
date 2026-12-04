@@ -1,6 +1,8 @@
 // MoYu · macOS 桌面动态壁纸
-// Borderless windows one level above the desktop picture (below the icons) render the pond
-// on every space of every screen; a transparent window above the desktop icons passes clicks on the
+// Borderless windows just below ordinary app windows render the pond on every space of every screen.
+// Desktop-level windows stop compositing during another app's minimize/restore animation on macOS;
+// living at normal-2 keeps WebKit painting through the animation, at the cost of covering desktop icons.
+// A transparent window above the desktop icons passes clicks on the
 // pond's own controls through to it. A menu-bar item controls the app, and a normal window
 // opens the pond for interaction and settings. All web views share one local-storage store,
 // and every save one of them makes is passed straight on to the others, so they stay in step.
@@ -88,9 +90,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var holdWork: DispatchWorkItem?
   private var holdSent = false
   private var holdPoint = NSPoint.zero
-  // The wallpaper's own level, just above the desktop picture; and the level just below ordinary app windows,
-  // above Finder's desktop, the icons and desktop widgets, for the click catcher and for a wallpaper with a panel open.
-  static let wallpaperLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+  // Desktop-level windows fall out of WindowServer compositing during another app's window animation.
+  // normal-2 is still below every app window, but is composited like a normal window, so the pond keeps
+  // painting. Set BICHI_DESKTOP_LEVEL=1 to restore the old below-icons level (and the old freeze).
+  static let wallpaperLevel: NSWindow.Level = ProcessInfo.processInfo.environment["BICHI_DESKTOP_LEVEL"] == "1"
+    ? NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+    : NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 2)
   static let aboveDesktop = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
   // Stage Manager animates ordinary windows (shrink/reorder) on every space switch. The pond is a
   // system overlay, not a document window: these flags keep both full-screen WebViews out of that
