@@ -53,6 +53,8 @@ test('原生帧探针与窗口动画原生重绘可读动画时钟并强制唤�
   assert.match(mac,/Raising this to normal-2 was tested and did not change/,'记录已排除的层级对照');
   assert.match(mac,/moyu-frame-enabled/,'可自测窗口动画期间的帧停滞');
   assert.match(mac,/pane\.window\.display\(\)/,'窗口动画期间强制提交 WebView 图层');
+  assert.match(mac,/startSnapshotPresenter\(\)/,'原生图层呈现 WebKit 快照');
+  assert.match(mac,/takeSnapshot\(with: nil\)/,'持续获取 WebKit 画面供原生图层显示');
 });
 test('file:// 客户端始终用同源内嵌视频，图片探测结果不再让底图退回静帧',async()=>{
   const video={dataset:{src:'assets/dragon-scene.mp4'},_src:null,preload:'none',played:0,paused:false,
