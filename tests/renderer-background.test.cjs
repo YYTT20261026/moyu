@@ -114,8 +114,10 @@ test('阴雨雪切回晴天清空已有云影贴图，晴天不生成云影，�
       assert.ok(cloudAt>=0,'使用同一云影缓冲');
       const end=calls.findIndex((c,i)=>i>cloudAt&&c[0]==='bindFramebuffer');
       const cloudPass=calls.slice(cloudAt+1,end);
-      assert.ok(cloudPass.some(c=>c[0]==='clearColor'&&c.slice(1).join(',')==='0,0,0,1'),'云影贴图清为全亮水面的零遮影值');
-      assert.ok(cloudPass.some(c=>c[0]==='clear'));
+      if(frame===0){
+        assert.ok(cloudPass.some(c=>c[0]==='clearColor'&&c.slice(1).join(',')==='0,0,0,1'),'云影贴图清为全亮水面的零遮影值');
+        assert.ok(cloudPass.some(c=>c[0]==='clear'));
+      }else assert.ok(!cloudPass.some(c=>c[0]==='clear'),'晴天已清空后不再逐帧重复 clear');
       assert.ok(!cloudPass.some(c=>c[0]==='drawArrays'||c[0]==='drawElements'),'晴天直接清空，不运行云噪声生成');
       assert.ok(!calls.some(c=>c[0]==='uniform1f'&&c[1]==='uCover'));
     }
@@ -309,4 +311,27 @@ test('单路循环视频回卷时用尾帧淡入，接缝不再硬切',()=>{
   video.currentTime=.2;
   c.bedFrame();
   assert.equal(state.xf.seam,state.xf.seamTotal,'正常前进不再重置淡入');
+});
+
+test('视频底图只分配一次纹理，晴天云影不再逐帧清空',()=>{
+  const {r,calls}=renderer();r.resize(1280,720,1,'high');
+  const env={sun:[-.45,.45,.77],shadowDir:[.7,.72],cloudWind:[20,-7],moonDisc:[0,0,1,0],
+    cloudCover:0,cloudShade:0,caustic:.2,causticCell:80,causticTint:[1,1,1],shadow:.8,
+    water:[.3,.4,.4],refract:14,glint:1,glintColor:[1,1,1],sky:[.8,.8,.8],skyK:.02,
+    vignette:.3,moon:0,bright:1,sat:1,shade:.1,tint:[1,1,1],mist:0,flash:0,wave:.6,ripple:9};
+  calls.length=0;r.render(1,1/60,env);const firstClear=calls.filter(c=>c[0]==='clear').length;
+  calls.length=0;r.render(2,1/60,env);const secondClear=calls.filter(c=>c[0]==='clear').length;
+  assert.ok(secondClear<firstClear,`晴天第二帧应少一次云影 clear：${firstClear} -> ${secondClear}`);
+
+  const video={readyState:2,videoWidth:1280,videoHeight:720,duration:12,currentTime:1,
+    src:'assets/dragon.mp4',currentSrc:'assets/dragon.mp4',cloneNode:()=>null,
+    play:()=>Promise.resolve(),pause(){},load(){},dataset:{}};
+  r.setVideoBed(video);
+  calls.length=0;r.render(3,1/60,env);
+  assert.equal(calls.filter(c=>c[0]==='texImage2D').length,1,'首帧分配一次 1280×720 纹理');
+  assert.ok(calls.some(c=>c[0]==='texSubImage2D'),'首帧内容用增量上传');
+  video.currentTime=1.2;
+  calls.length=0;r.render(4,1/60,env);
+  assert.equal(calls.filter(c=>c[0]==='texImage2D').length,0,'后续帧不再重新分配纹理');
+  assert.ok(calls.some(c=>c[0]==='texSubImage2D'),'后续帧继续增量上传');
 });

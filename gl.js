@@ -543,7 +543,7 @@ void main(){
     if (!gl) return null;
     const resources = { Shader: new Set(), Program: new Set(), Texture: new Set(), Framebuffer: new Set(), Buffer: new Set(), VertexArray: new Set() };
     let lost = false, disposed = false, checkFrame = true, clearState = () => {};
-    const state = { w: 1, h: 1, dpr: 1, quality: 'high', displayMode: 'auto', scene: null, shadow: null, caustic: null, surface: null, cloud: null, sim: [null, null], simW: 1, simH: 1, simAcc: 0, bed: { u: [1, 0, 0], v: [0, 1, 0], turn: 0 } };
+    const state = { w: 1, h: 1, dpr: 1, quality: 'high', displayMode: 'auto', scene: null, shadow: null, caustic: null, surface: null, cloud: null, sim: [null, null], simW: 1, simH: 1, simAcc: 0, cloudCleared: false, videoTexBed: null, videoTexReady: false, bed: { u: [1, 0, 0], v: [0, 1, 0], turn: 0 } };
     function track(kind, resource) {
       if (!resource) throw Error(`pond ${kind} unavailable`);
       resources[kind].add(resource); return resource;
@@ -665,6 +665,7 @@ void main(){
       bedTex = floatTex = bedImage = floatMask = null;
       // The twin only exists to make the clip loop; it must not outlive the renderer.
       state.xf = state.videoBed = state.lastVideoBed = null; state.videoRetryAt = 0;
+      state.videoTexBed = null; state.videoTexReady = false; state.cloudCleared = false;
       if (state.twin) {
         try { const t = state.twin; t.pause(); t.removeAttribute('src'); t.load(); t.remove(); } catch (error) { /* already detached */ }
         state.twin = null;
@@ -681,6 +682,7 @@ void main(){
       if (canvas.width !== cw) canvas.width = cw;
       if (canvas.height !== ch) canvas.height = ch;
       freeTarget(state.scene); freeTarget(state.shadow); freeTarget(state.caustic); freeTarget(state.surface); freeTarget(state.cloud); state.sim.forEach(freeTarget);
+      state.cloudCleared = false;
       state.scene = target(canvas.width, canvas.height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
       // Shadows at half resolution keep a fish's outline (a smaller target averaged thin bodies away to nothing);
       // mipmaps let the bed blur them where the light is soft.
@@ -849,7 +851,13 @@ void main(){
           gl.bindTexture(gl.TEXTURE_2D, bedTex);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vc);
+          // texImage2D 每帧都会重新分配纹理存储；视频宽高固定，第一次分配后用
+          // texSubImage2D 只更新内容，省掉每秒 30 次整块显存申请。
+          if (!state.videoTexReady || state.videoTexBed !== bedTex) {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, vc.width, vc.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            state.videoTexBed = bedTex; state.videoTexReady = true;
+          }
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, vc);
         } catch (error) { if (!state.vbWarned) { state.vbWarned = true; console.warn("video bed upload failed", error); } state.videoBed = null; state.xf = null; state.videoRetryAt = time + 1; }
       }
       if (frame && state.xf && state.xf.cur === frame && state.xf.seam > 0)
@@ -903,9 +911,11 @@ void main(){
         gl.uniform2f(p.u('uView'), w, h); gl.uniform1f(p.u('uTime'), time); gl.uniform1f(p.u('uCover'), env.cloudCover); gl.uniform1f(p.u('uUnit'), unit);
         gl.uniform2f(p.u('uWind'), env.cloudWind[0] / unit, env.cloudWind[1] / unit);
         bindTex(0, noiseTex); gl.uniform1i(p.u('uNoise'), 0); drawQuad();
-      } else {
-        // Clear the previous weather's cloud texture and skip noise generation under clear skies.
+        state.cloudCleared = false;
+      } else if (!state.cloudCleared) {
+        // Clear once when weather turns clear; repeating it every frame is pure GPU work.
         gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        state.cloudCleared = true;
       }
       // 4. Shadows cast on the bed.
       gl.bindFramebuffer(gl.FRAMEBUFFER, state.shadow.fb); gl.viewport(0, 0, state.shadow.w, state.shadow.h);
@@ -985,6 +995,8 @@ void main(){
       setBackground(image, mask, keepOnly = false) {
         prepareBackground(image,mask);if(lost)return;
         bedImage=image;state.bedStamp=null;
+        // 新底图意味着 bedTex 里现在是静帧，视频要重新分配 1280×720 存储再开始增量上传。
+        state.videoTexReady=false;
         const cached=backgrounds.get(image);bedTex=cached.bed;floatTex=cached.mask;
         // keepOnly: a phone or the live wallpaper keeps just the season on screen ('lightBackdrops' in app.js).
         // The other beds and masks are several hundred MB of textures; a visited season would otherwise stay
