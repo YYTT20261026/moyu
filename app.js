@@ -195,8 +195,31 @@ function toast(message){
 }
 // Draw at the screen's full pixel density (phones are 2.5–3.5×; the canvas size cap in the renderer keeps big
 // desktop screens in check). A device that cannot keep up steps down in two stages, never below 1×, for this session.
-const perf={t:0,n:0,level:0,scales:[1,.72,.5]};
-const targetFps=()=>Math.min(hostFps,settings.quality==='eco'?30:60);
+const perf={t:0,level:0,scales:[1,.72,.5],gaps:[],good:0,log:0};
+const PERF_STALL=.2,PERF_WINDOW=5,PERF_MIN_SAMPLES=40,PERF_RECOVER=4;
+// 画质自适应只看"大多数帧有多快"：切 App、窗口动画留下的是秒级空洞，算术平均会被它拖垮，
+// 把"帧本身够快、只是被系统暂停"误判成设备跟不上，然后永久降级。这里按帧间隔的中位数判定，
+// 空洞整段丢弃。恢复要连续多个流畅窗口且阈值更高，形成滞回，避免降级—恢复来回抖动。
+// minDpr 用于跳过 1× 屏——那种屏幕上再降也是同一个尺寸，降级没有意义。
+function perfTick(perf,elapsed,target,minDpr){
+  if(elapsed>PERF_STALL)return false;
+  (perf.gaps||(perf.gaps=[])).push(elapsed);
+  perf.t+=elapsed;
+  if(perf.t<PERF_WINDOW||perf.gaps.length<PERF_MIN_SAMPLES)return false;
+  const a=perf.gaps.slice().sort((x,y)=>x-y);
+  perf.log=1/a[a.length>>1];
+  perf.t=0;perf.gaps.length=0;
+  if(perf.log<target*.75&&perf.level<2&&minDpr*perf.scales[perf.level+1]>=1){perf.level++;perf.good=0;return'down';}
+  if(perf.log>target*.98&&perf.level>0){if(++perf.good>=PERF_RECOVER){perf.level--;perf.good=0;return'up';}}
+  else perf.good=0;
+  return false;
+}
+// A host can cap the wallpaper's frame rate without touching Wallpaper Engine's hostFps:
+// the macOS app lowers this when another app covers the pond so a hidden wallpaper stops
+// burning CPU/GPU. The cap never applies to the panel or the interactive window.
+let hostFpsCap=0;
+window.__pondHostFpsCap=(n)=>{hostFpsCap=clamp(Number(n)||0,0,144);nextFrameAt=0;};
+const targetFps=()=>Math.min(hostFps,settings.quality==='eco'?30:60,hostFpsCap||144);
 function syncBackdrop(){
   const bed=$('.pond-bed');
   if(!renderer){
@@ -463,8 +486,9 @@ function frame(now){
     dragonVideo.dataset.resumeAt=time+1;
     const again=dragonVideo.play();if(again&&again.catch)again.catch(()=>{});
   }
-  // Judge smoothness against the frame rate this pond aims for, not a fixed number (a 30 fps host is not "slow").
-  if(time>4&&perf.level<2&&dpr>1){perf.t+=elapsed;perf.n++;if(perf.t>5){const fps=perf.n/perf.t;if(fps<targetFps()*.75){perf.level++;resize();if(!wallpaperMode)toast('已自动调低画面精度，让池塘保持流畅');}perf.log=fps;perf.t=perf.n=0;}}
+  // Judge smoothness by the median frame interval, ignoring scheduling gaps from app switches and
+  // window animations. A wallpaper is covered most of its life; those gaps must not cost it sharpness.
+  if(time>4){const baseDpr=settings.quality==='eco'?1:Math.min(devicePixelRatio||1,3);const change=perfTick(perf,elapsed,targetFps(),baseDpr);if(change){resize();if(!wallpaperMode)toast(change==='down'?'已自动调低画面精度，让池塘保持流畅':'画面已恢复清晰');}}
   // A status line in the host's log now and then (Android logcat, WebView2 dev tools) for checking a device.
   if(time>=(perf.next??8)){perf.next=time+60;console.info(`[pond] ${Math.round(perf.log||0)} fps · ${dpr.toFixed(2)}x · ${renderer.canvas.width}×${renderer.canvas.height} · level ${perf.level}`);}
   const eaten=simulation.totalEaten;simulation.step(dt,settings.speed);if(eaten!==simulation.totalEaten)scheduleSave();

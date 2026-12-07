@@ -109,3 +109,57 @@ test('resize事件合并到一帧，相同布局不重复重置场景，销毁�
   const before=p.raf.size;p.run('requestResize();requestResize();requestResize()');assert.equal(p.raf.size,before+1);
   p.run('disposePage();disposePage()');assert.equal(p.raf.size,0);assert.equal(p.run('appDisposed'),true);
 });
+
+// 画质自适应：调度空洞（切 App、窗口动画）不能触发降级，真正持续慢才降，恢复要连续流畅且带滞回。
+test('画质自适应按帧间隔中位数判定：秒级空洞不降级，持续慢才降级，恢复有滞回',()=>{
+  const src=section('const perf={t:0,level:0','function syncBackdrop(');
+  const c={window:{}};vm.runInNewContext(src,c);
+  const target=60,dpr=2,W=5;
+  const fresh=()=>({t:0,level:0,scales:[1,.72,.5],gaps:[],good:0,log:0});
+  // 喂 n 个完整判定窗口（窗口累计真实帧间隔到 5s，多一帧触发判定）。
+  const feedWindows=(p,elapsed,n)=>{let change=false;const N=Math.ceil(W/elapsed)+1;for(let k=0;k<n;k++)for(let i=0;i<N;i++){const r=c.perfTick(p,elapsed,target,dpr);if(r)change=r;}return change;};
+  // 全速帧 + 夹一个 3 秒切 App 空洞：空洞被丢弃，中位数仍是 16ms，不降级。
+  let p=fresh();
+  feedWindows(p,1/60,1);
+  for(let i=0;i<3;i++)c.perfTick(p,3,target,dpr);
+  assert.equal(feedWindows(p,1/60,1),false,'切 App 空洞不能触发降级');
+  assert.equal(p.level,0,'仍是满速帧，不该降级');
+  assert.ok(p.log>55,'中位数应反映真实满速帧，实际 '+p.log);
+  // 持续慢：每帧 50ms → 20fps，远低于 45fps 阈值，降级。
+  p=fresh();
+  assert.equal(feedWindows(p,.05,1),'down','持续慢应降级');
+  assert.equal(p.level,1);
+  // 恢复要连续四个窗口且 fps>58.8；50fps 不足恢复线，level 不动且连续计数清零。
+  feedWindows(p,1/50,2);assert.equal(p.level,1,'50fps 不足以恢复');assert.equal(p.good,0,'低于恢复线时连续计数清零');
+  feedWindows(p,1/60,3);assert.equal(p.level,1,'不足四个窗口不能恢复');
+  assert.equal(feedWindows(p,1/60,1),'up','连续四个满速窗口后恢复');
+  assert.equal(p.level,0);
+  // 1× 屏（baseDpr=1）从不降级；降级最多两级。
+  p=fresh();
+  assert.equal(c.perfTick(p,.05,target,1),false,'1× 屏不该降级');
+  feedWindows(p,.05,1);assert.equal(p.level,1);
+  feedWindows(p,.05,1);assert.equal(p.level,2,'最多降两级');
+  feedWindows(p,.05,1);assert.equal(p.level,2,'到顶后不再降');
+});
+test('画质自适应统计用真实帧间隔，暂停期不把墙钟空洞累加进窗口',()=>{
+  const src=section('const perf={t:0,level:0','function syncBackdrop(');
+  const c={window:{}};vm.runInNewContext(src,c);
+  const p={t:0,level:0,scales:[1,.72,.5],gaps:[],good:0,log:0};
+  // 大量空洞本身不构成一个窗口：窗口只累计有效帧间隔，空洞不推进判定。
+  for(let i=0;i<50;i++)c.perfTick(p,5,60,2);
+  assert.equal(p.t,0);assert.equal(p.gaps.length,0);
+  assert.equal(p.log,0,'只有空洞时不应产生 fps 读数');
+});
+
+// 遮挡降帧：轮询要够快、窗口动画结束要立即补测、解除遮挡时必须把上限交还给页面设置。
+test('macOS 宿主遮挡降帧：快速轮询、动画结束补测、解除时交还帧率设置',()=>{
+  const mac=fs.readFileSync(require.resolve('../native/macos/main.swift'),'utf8');
+  assert.match(mac,/commonTimer\(1\.2\)/,'轮询间隔须短于 2 秒，避免最小化后恢复迟缓');
+  assert.match(mac,/private func pollCoverage\(\)/,'检测逻辑须可复用，供定时器与补测共同调用');
+  assert.match(mac,/repaintPulse = nil[\s\S]{0,200}self\.pollCoverage\(\)/,'窗口动画结束须立即补测一次');
+  assert.match(mac,/let cap = pondCovered \? 12 : 0/,'解除遮挡须传 0 把帧率交还页面');
+  assert.match(mac,/window\.__pondHostFpsCap && window\.__pondHostFpsCap\(n\)/,'宿主须通过页面接口下发上限');
+  const appSrc=fs.readFileSync(require.resolve('../app.js'),'utf8');
+  assert.match(appSrc,/window\.__pondHostFpsCap=\(n\)=>\{hostFpsCap=clamp\(Number\(n\)\|\|0,0,144\);nextFrameAt=0;\}/,'0 表示解除限制并立即重排帧');
+  assert.match(appSrc,/const targetFps=\(\)=>Math\.min\(hostFps,settings\.quality==='eco'\?30:60,hostFpsCap\|\|144\)/,'上限须与画面品质设置取较小值，不覆盖用户选择');
+});
