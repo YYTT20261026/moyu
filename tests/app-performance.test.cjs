@@ -161,7 +161,7 @@ test('macOS 宿主遮挡降帧：快速轮询、动画结束补测、解除时�
   assert.match(mac,/window\.__pondHostFpsCap && window\.__pondHostFpsCap\(n\)/,'宿主须通过页面接口下发上限');
   const appSrc=fs.readFileSync(require.resolve('../app.js'),'utf8');
   assert.match(appSrc,/window\.__pondHostFpsCap=\(n\)=>\{hostFpsCap=clamp\(Number\(n\)\|\|0,0,144\);nextFrameAt=0;\}/,'0 表示解除限制并立即重排帧');
-  assert.match(appSrc,/const targetFps=\(\)=>Math\.min\(hostFps,settings\.quality==='high'\?60:settings\.quality==='balanced'\?20:30,hostFpsCap\|\|144\)/,'上限须与画面品质设置取较小值，不覆盖用户选择');
+  assert.match(appSrc,/const targetFps=\(\)=>Math\.min\(hostFps,settings\.quality==='eco'\?30:60,hostFpsCap\|\|144\)/,'上限须与画面品质设置取较小值，不覆盖用户选择');
 });
 
 // 锁屏/休眠必须真正冻结：页面暂停之外，宿主的三个重绘/探测定时器也要停，并补上锁屏通知。
@@ -179,13 +179,4 @@ test('macOS 宿主锁屏休眠冻结渲染：停掉宿主定时器并监听分�
   assert.match(mac,/startLockPolling\(\)/,'启动时须开启锁屏轮询');
   assert.match(mac,/CGSessionCopyCurrentDictionary\(\)[\s\S]{0,120}CGSSessionScreenIsLocked/,'须轮询系统会话的权威锁屏状态');
   assert.match(mac,/guard locked != screenLocked else \{ return \}/,'锁屏状态变化时才切换冻结，避免反复重启定时器');
-});
-
-// 均衡档：30 帧、1x 精度，保留鱼群和水波，靠去掉慢变化的光照通道省 CPU。
-test('均衡档：20 帧、0.55x 精度，且进入可选画质列表',()=>{
-  const appSrc=fs.readFileSync(require.resolve('../app.js'),'utf8');
-  assert.match(appSrc,/\['high','eco','balanced'\]\.includes\(src\.quality\)/,'存档须接受均衡档');
-  assert.match(appSrc,/settings\.quality==='high'\?60:settings\.quality==='balanced'\?20:30/,'均衡档须限制在 20 帧');
-  assert.match(appSrc,/settings\.quality==='high'\?Math\.max\(1,Math\.min\(devicePixelRatio\|\|1,3\)\*perf\.scales\[perf\.level\]\):settings\.quality==='balanced'\?\.55:1/,'均衡档须降到 0.55x 精度');
-  assert.match(appSrc,/value="balanced" \$\{settings\.quality==='balanced'\?'selected':''\}>均衡 · 20 帧/,'设置面板须有均衡档选项');
 });

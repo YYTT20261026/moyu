@@ -285,20 +285,3 @@ test('渲染降载：水波迭代降到45Hz且焦散隔帧重算，重建时强�
   assert.match(gl,/if \(state\.causticDirty \|\| state\.causticFrame % 2 === 0\)/,'焦散须隔帧重算');
   assert.match(gl,/state\.causticDirty = true/,'纹理重建后须强制刷新，避免首帧读未定义纹理');
 });
-
-test('均衡档跳过焦散与云层通道：只清零一次并置零光照权重',()=>{
-  const gl=fs.readFileSync(require.resolve('../gl.js'),'utf8');
-  assert.match(gl,/const lean = state\.quality === 'balanced'/,'须识别均衡档');
-  assert.match(gl,/const causticK = lean \? 0 : env\.caustic/,'焦散贡献须置零');
-  assert.match(gl,/const cloudShade = lean \? 0 : env\.cloudShade/,'云影贡献须置零');
-  assert.match(gl,/if \(lean\) \{[\s\S]{0,600}state\.causticDirty = false; state\.cloudCleared = true;[\s\S]{0,80}\} else \{/,'焦散与云层通道须整体跳过，只做一次清零');
-  assert.match(gl,/gl\.uniform1f\(p\.u\('uCausticK'\), causticK\)/,'底图着色须使用均衡档权重');
-  assert.match(gl,/gl\.uniform1f\(p\.u\('uCloudShade'\), cloudShade\)/,'最终合成须使用均衡档权重');
-  assert.match(gl,/const cd = quality === 'high' \? 2 : 3/,'均衡档水面与焦散目标降到 1\/3');
-  assert.match(gl,/if \(quality === 'balanced'\) gl\.texParameteri\(gl\.TEXTURE_2D, gl\.TEXTURE_MIN_FILTER, gl\.LINEAR\)/,'均衡档阴影纹理不再用 mipmap');
-  assert.match(gl,/if \(!lean\) \{\s*gl\.bindFramebuffer\(gl\.FRAMEBUFFER, state\.shadow\.fb\)[\s\S]{0,300}gl\.generateMipmap\(gl\.TEXTURE_2D\);\s*\}/,'均衡档整段跳过阴影批次与 mipmap');
-  assert.match(gl,/if \(batches\.floaters\.ni && !lean\)/,'均衡档跳过浮层绘制');
-  assert.match(gl,/if \(!lean\) \{\s*drawBatch\(batches\.plantShadow[\s\S]{0,200}drawBatch\(batches\.glow/,'均衡档跳过装饰性阴影与辉光批次');
-  assert.match(gl,/const vw = state\.quality === 'balanced' \? 640 : 1280, vh = state\.quality === 'balanced' \? 360 : 720/,'均衡档视频纹理降到 640x360');
-  assert.match(gl,/if \(vc\.width !== vw\) \{ vc\.width = vw; vc\.height = vh; state\.videoTexReady = false; \}/,'切换尺寸后须重建视频纹理存储');
-});
