@@ -180,3 +180,15 @@ test('macOS 宿主锁屏休眠冻结渲染：停掉宿主定时器并监听分�
   assert.match(mac,/CGSessionCopyCurrentDictionary\(\)[\s\S]{0,120}CGSSessionScreenIsLocked/,'须轮询系统会话的权威锁屏状态');
   assert.match(mac,/guard locked != screenLocked else \{ return \}/,'锁屏状态变化时才切换冻结，避免反复重启定时器');
 });
+
+// 自动降级开关：关闭后必须立即回到满精度，并且不再启动自适应判定。
+test('自动降级开关：默认开启，关闭后强制不降级且立刻恢复清晰度',()=>{
+  const appSrc=fs.readFileSync(require.resolve('../app.js'),'utf8');
+  assert.match(appSrc,/quality:'high',autoDowngrade:true/,'默认开启自动降级');
+  assert.match(appSrc,/'chat','autoDowngrade','autoWeather'/,'存档须读写开关状态');
+  assert.match(appSrc,/if\(time>4&&settings\.autoDowngrade\)/,'关闭后不再判定帧率');
+  assert.match(appSrc,/function forceNoDowngrade\(\)\{\s*perf\.level=0;perf\.t=0;perf\.gaps\.length=0;perf\.good=0;perf\.log=0;\s*if\(renderer\)resize\(\);\s*\}/,'关闭时须清空判定历史并立即重建画布');
+  assert.match(appSrc,/if\(!settings\.autoDowngrade\)forceNoDowngrade\(\)/,'外部保存关闭开关时也要恢复清晰度');
+  assert.match(appSrc,/\['autoDowngrade','自动降低画质','帧率不足时自动降低画面精度；关闭后始终保持清晰'\]/,'设置面板须提供开关');
+  assert.match(appSrc,/input\.dataset\.setting==='autoDowngrade'&&!input\.checked\)forceNoDowngrade\(\)/,'界面关闭开关时立即恢复清晰度');
+});
