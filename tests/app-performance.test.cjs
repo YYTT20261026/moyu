@@ -163,3 +163,16 @@ test('macOS 宿主遮挡降帧：快速轮询、动画结束补测、解除时�
   assert.match(appSrc,/window\.__pondHostFpsCap=\(n\)=>\{hostFpsCap=clamp\(Number\(n\)\|\|0,0,144\);nextFrameAt=0;\}/,'0 表示解除限制并立即重排帧');
   assert.match(appSrc,/const targetFps=\(\)=>Math\.min\(hostFps,settings\.quality==='eco'\?30:60,hostFpsCap\|\|144\)/,'上限须与画面品质设置取较小值，不覆盖用户选择');
 });
+
+// 锁屏/休眠必须真正冻结：页面暂停之外，宿主的三个重绘/探测定时器也要停，并补上锁屏通知。
+test('macOS 宿主锁屏休眠冻结渲染：停掉宿主定时器并监听分布式锁屏通知',()=>{
+  const mac=fs.readFileSync(require.resolve('../native/macos/main.swift'),'utf8');
+  assert.match(mac,/private var screenLocked = false/,'需要独立的锁屏状态');
+  assert.match(mac,/private var frozen: Bool \{ screensAsleep \|\| screenLocked \}/,'锁屏与休眠统一为冻结条件');
+  assert.match(mac,/NSNotification\.Name\("com\.apple\.screenIsLocked"\)/,'须监听分布式锁屏通知：sessionDidResignActive 不覆盖锁屏');
+  assert.match(mac,/NSNotification\.Name\("com\.apple\.screenIsUnlocked"\)/,'解锁要恢复');
+  assert.match(mac,/private func applyFrozen\(\)/,'冻结入口须统一处理');
+  assert.match(mac,/if frozen \{[\s\S]{0,400}coverageTimer\?\.invalidate\(\)[\s\S]{0,400}frameWatch\?\.invalidate\(\)[\s\S]{0,400}repaintHeartbeat\?\.invalidate\(\)/,'冻结须停掉全部宿主定时器');
+  assert.match(mac,/startCoveragePolling\(\)[\s\S]{0,100}startFrameWatch\(\)[\s\S]{0,100}startRepaintHeartbeat\(\)/,'解冻须恢复定时器');
+  assert.match(mac,/let paused = userPaused \|\| frozen/,'页面暂停条件须包含冻结');
+});

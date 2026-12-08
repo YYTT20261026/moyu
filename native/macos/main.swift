@@ -128,6 +128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var rebuildWork: DispatchWorkItem?
   private var userPaused = false
   private var screensAsleep = false
+  private var screenLocked = false
+  private var frozen: Bool { screensAsleep || screenLocked }
   // Latest season, weather, night and card state the pond reported, for the menu's check marks.
   private var season = "spring"
   private var weather = "sunny"
@@ -211,7 +213,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.beginFrontAppTransition()
       }
     }
-    // Nobody sees the pond while the displays sleep or another user is logged in: stop drawing it.
+    // Nobody sees the pond while the displays sleep, the screen is locked, or another user is
+    // logged in. Stop drawing it — and stop the host's own repaint/probe timers too.
     let ws = NSWorkspace.shared.notificationCenter
     for (name, asleep) in [
       (NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false),
@@ -219,8 +222,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     ] {
       ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         self?.screensAsleep = asleep
-        self?.applyPause()
+        self?.applyFrozen()
       }
+    }
+    // Locking the screen does not resign the session and does not always sleep the display, so the
+    // workspace notifications above miss it. The lock state is posted on the distributed center.
+    let dc = DistributedNotificationCenter.default()
+    dc.addObserver(forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+      self?.screenLocked = true
+      self?.applyFrozen()
+    }
+    dc.addObserver(forName: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
+      self?.screenLocked = false
+      self?.applyFrozen()
     }
     NSLog("MoYu wallpaper ready on %d screen(s)", NSScreen.screens.count)
     if let folder = ProcessInfo.processInfo.environment["BICHI_SELFTEST"] { runSelfTest(folder: folder) }
@@ -771,11 +785,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   // The wallpaper rests while paused from the menu or while nobody can see it; the interactive window never does.
   private func applyPause() {
-    let paused = userPaused || screensAsleep
+    let paused = userPaused || frozen
     for entry in wallpaper {
       entry.webView.callAsyncJavaScript(
         "window.pondControl && pondControl.pause(paused)", arguments: ["paused": paused], in: nil, in: .page,
         completionHandler: nil)
+    }
+  }
+
+  // A locked or sleeping Mac must not keep a full desktop renderer alive. Pausing the page alone is
+  // not enough: the host's own heartbeat repaints the WebView layer ten times a second, the frame
+  // watch evaluates JS twice a second, and the coverage poll queries the window list. Stop all of
+  // them while frozen, and restart on wake so the freeze detection still works afterwards.
+  private func applyFrozen() {
+    applyPause()
+    if frozen {
+      coverageTimer?.invalidate(); coverageTimer = nil
+      frameWatch?.invalidate(); frameWatch = nil
+      repaintHeartbeat?.invalidate(); repaintHeartbeat = nil
+      repaintPulse?.invalidate(); repaintPulse = nil
+      frameLog("frozen asleep=\(screensAsleep) locked=\(screenLocked)")
+    } else {
+      frameLog("thaw")
+      startCoveragePolling()
+      startFrameWatch()
+      startRepaintHeartbeat()
     }
   }
 
@@ -1009,7 +1043,7 @@ extension AppDelegate: WKNavigationDelegate {
   // A wallpaper page that (re)loads while the pond is paused starts out paused too.
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     if wallpaper.contains(where: { $0.webView === webView }) {
-      if userPaused || screensAsleep { applyPause() }
+      if userPaused || frozen { applyPause() }
       // A freshly loaded page starts at the host's default; hand it the current cap right away.
       let cap = pondCovered ? 12 : 0
       webView.callAsyncJavaScript(
