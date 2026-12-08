@@ -129,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var userPaused = false
   private var screensAsleep = false
   private var screenLocked = false
+  private var lockPollTimer: Timer?
   private var frozen: Bool { screensAsleep || screenLocked }
   // Latest season, weather, night and card state the pond reported, for the menu's check marks.
   private var season = "spring"
@@ -236,6 +237,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self?.screenLocked = false
       self?.applyFrozen()
     }
+    // A remote/loginwindow session does not always post those distributed notifications. Poll the
+    // authoritative session state instead, so a locked Mac stops rendering even when the event is lost.
+    startLockPolling()
     NSLog("MoYu wallpaper ready on %d screen(s)", NSScreen.screens.count)
     if let folder = ProcessInfo.processInfo.environment["BICHI_SELFTEST"] { runSelfTest(folder: folder) }
   }
@@ -797,6 +801,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // not enough: the host's own heartbeat repaints the WebView layer ten times a second, the frame
   // watch evaluates JS twice a second, and the coverage poll queries the window list. Stop all of
   // them while frozen, and restart on wake so the freeze detection still works afterwards.
+  // Keep this timer alive while frozen: it is the only thing that can notice an unlock when the
+  // distributed notification never arrives (remote sessions and fast user switching).
+  private func startLockPolling() {
+    lockPollTimer?.invalidate()
+    lockPollTimer = commonTimer(2.0) { [weak self] _ in self?.pollLockState() }
+    pollLockState()
+  }
+
+  private func pollLockState() {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    let locked = (session?["CGSSessionScreenIsLocked"] as? Bool) ?? false
+    guard locked != screenLocked else { return }
+    screenLocked = locked
+    applyFrozen()
+  }
+
   private func applyFrozen() {
     applyPause()
     if frozen {

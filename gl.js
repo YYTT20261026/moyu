@@ -686,21 +686,29 @@ void main(){
       state.scene = target(canvas.width, canvas.height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
       // Shadows at half resolution keep a fish's outline (a smaller target averaged thin bodies away to nothing);
       // mipmaps let the bed blur them where the light is soft.
-      const sd = quality === 'eco' ? 3 : 2;
+      const sd = quality === 'eco' || quality === 'balanced' ? 3 : 2;
       state.shadow = target(Math.ceil(w / sd), Math.ceil(h / sd), gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
       state.cloud = target(Math.ceil(w / 8), Math.ceil(h / 8), gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
-      const cd = quality === 'eco' ? 3 : 2;
+      const cd = quality === 'high' ? 2 : 3;
       state.caustic = target(Math.ceil(w / cd), Math.ceil(h / cd), gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
       state.surface = target(Math.ceil(w / cd), Math.ceil(h / cd), gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
       const cell = quality === 'eco' ? 4 : 3;
       state.simW = Math.min(900, Math.ceil(w / cell)); state.simH = Math.min(900, Math.ceil(h / cell));
       if (!state.scene || !state.shadow || !state.cloud || !state.caustic || !state.surface) throw Error('pond framebuffer unavailable');
-      gl.bindTexture(gl.TEXTURE_2D, state.shadow.tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.generateMipmap(gl.TEXTURE_2D);
+      gl.bindTexture(gl.TEXTURE_2D, state.shadow.tex);
+      if (quality === 'balanced') gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      else { gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.generateMipmap(gl.TEXTURE_2D); }
       state.sim = floatRT ? [0, 1].map(() => target(state.simW, state.simH, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT)) : [null, null];
       if (!state.sim[0] || !state.sim[1]) { state.sim.forEach(freeTarget); state.sim = [null, null]; }
       checkFrame = true;
       for (const t of state.sim) if (t) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (quality === 'balanced') {
+        // The shadow pass is skipped entirely in balanced mode; give the sampler a defined texture.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.shadow.fb); gl.viewport(0, 0, state.shadow.w, state.shadow.h);
+        gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      }
       state.bed = fitBed(bedImage.width, bedImage.height, w, h, true, displayMode);
     }
     // Map a point of the painting's design space (POND_MAP 2560×1440) to screen CSS pixels.
@@ -804,6 +812,11 @@ void main(){
 
     function render(time, dt, env) {
       if (disposed) return false;
+      // Balanced keeps the fish and ripples but drops the two slow-changing light passes.
+      // Their samplers stay bound; a one-time clear plus zero weights makes them neutral.
+      const lean = state.quality === 'balanced';
+      const causticK = lean ? 0 : env.caustic;
+      const cloudShade = lean ? 0 : env.cloudShade;
       // 一次偶发的贴图失败不该永久把底图钉成静帧：记住这个视频，稍后自动再挂一次。
       if (!state.videoBed && state.lastVideoBed && state.videoRetryAt && time >= state.videoRetryAt && state.lastVideoBed.readyState >= 2) {
         state.videoBed = state.lastVideoBed; state.videoRetryAt = 0;
@@ -821,7 +834,8 @@ void main(){
         // 960×540 threw away detail (sharpness 192 vs 1053 here), 1920×1080 only interpolated
         // it (380, softer) and cost 2.5× the frame time. Native costs ~5% against 960.
         const vc = state.videoCanvas || (state.videoCanvas = document.createElement('canvas'));
-        if (vc.width !== 1280) { vc.width = 1280; vc.height = 720; }
+        const vw = state.quality === 'balanced' ? 640 : 1280, vh = state.quality === 'balanced' ? 360 : 720;
+        if (vc.width !== vw) { vc.width = vw; vc.height = vh; state.videoTexReady = false; }
         try {
           const g = vc.getContext('2d'), xf = state.xf;
           // Draw over the whole upload canvas. A leftover 960×540 dest rect here leaves the
@@ -902,42 +916,57 @@ void main(){
       } else drops.length = 0;
       // 2. Caustics at reduced resolution, recomputed every other frame. The light pattern drifts
       // slowly, so reusing last frame's texture is imperceptible and saves a full-screen pass.
+      // Balanced skips the pass entirely: the texture is cleared once and its weight is zero.
       gl.disable(gl.BLEND);
-      state.causticFrame = (state.causticFrame || 0) + 1;
       let p;
-      if (state.causticDirty || state.causticFrame % 2 === 0) {
-        state.causticDirty = false;
-        gl.bindFramebuffer(gl.FRAMEBUFFER, state.caustic.fb); gl.viewport(0, 0, state.caustic.w, state.caustic.h);
-        p = P.caustic; gl.useProgram(p);
-        gl.uniform1f(p.u('uTime'), time); gl.uniform1f(p.u('uCell'), env.causticCell); gl.uniform2f(p.u('uView'), w, h);
-        bindTex(0, noiseTex); gl.uniform1i(p.u('uNoise'), 0); drawQuad();
+      if (lean) {
+        if (!state.causticDirty && state.cloudCleared) {
+          // Already neutral from the previous balanced frame.
+        } else {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, state.caustic.fb); gl.viewport(0, 0, state.caustic.w, state.caustic.h);
+          gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, state.cloud.fb); gl.viewport(0, 0, state.cloud.w, state.cloud.h);
+          gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+          state.causticDirty = false; state.cloudCleared = true;
+        }
+      } else {
+        state.causticFrame = (state.causticFrame || 0) + 1;
+        if (state.causticDirty || state.causticFrame % 2 === 0) {
+          state.causticDirty = false;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, state.caustic.fb); gl.viewport(0, 0, state.caustic.w, state.caustic.h);
+          p = P.caustic; gl.useProgram(p);
+          gl.uniform1f(p.u('uTime'), time); gl.uniform1f(p.u('uCell'), env.causticCell); gl.uniform2f(p.u('uView'), w, h);
+          bindTex(0, noiseTex); gl.uniform1i(p.u('uNoise'), 0); drawQuad();
+        }
+        // 3. Cloud shadows drifting over the pond: everything lit by the sun reads this.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.cloud.fb); gl.viewport(0, 0, state.cloud.w, state.cloud.h);
+        if (env.cloudCover > 0) {
+          p = P.cloud; gl.useProgram(p);
+          const unit = Math.max(w, h) * 4.2;
+          gl.uniform2f(p.u('uView'), w, h); gl.uniform1f(p.u('uTime'), time); gl.uniform1f(p.u('uCover'), env.cloudCover); gl.uniform1f(p.u('uUnit'), unit);
+          gl.uniform2f(p.u('uWind'), env.cloudWind[0] / unit, env.cloudWind[1] / unit);
+          bindTex(0, noiseTex); gl.uniform1i(p.u('uNoise'), 0); drawQuad();
+          state.cloudCleared = false;
+        } else if (!state.cloudCleared) {
+          // Clear once when weather turns clear; repeating it every frame is pure GPU work.
+          gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+          state.cloudCleared = true;
+        }
       }
-      // 3. Cloud shadows drifting over the pond: everything lit by the sun reads this.
-      gl.bindFramebuffer(gl.FRAMEBUFFER, state.cloud.fb); gl.viewport(0, 0, state.cloud.w, state.cloud.h);
-      if (env.cloudCover > 0) {
-        p = P.cloud; gl.useProgram(p);
-        const unit = Math.max(w, h) * 4.2;
-        gl.uniform2f(p.u('uView'), w, h); gl.uniform1f(p.u('uTime'), time); gl.uniform1f(p.u('uCover'), env.cloudCover); gl.uniform1f(p.u('uUnit'), unit);
-        gl.uniform2f(p.u('uWind'), env.cloudWind[0] / unit, env.cloudWind[1] / unit);
-        bindTex(0, noiseTex); gl.uniform1i(p.u('uNoise'), 0); drawQuad();
-        state.cloudCleared = false;
-      } else if (!state.cloudCleared) {
-        // Clear once when weather turns clear; repeating it every frame is pure GPU work.
-        gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
-        state.cloudCleared = true;
+      // 4. Shadows cast on the bed. Balanced clears the shadow target once at resize and skips it.
+      if (!lean) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.shadow.fb); gl.viewport(0, 0, state.shadow.w, state.shadow.h);
+        gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        drawBatch(batches.shadow, 1, .15, 0, 0);
+        gl.bindTexture(gl.TEXTURE_2D, state.shadow.tex); gl.generateMipmap(gl.TEXTURE_2D);
       }
-      // 4. Shadows cast on the bed.
-      gl.bindFramebuffer(gl.FRAMEBUFFER, state.shadow.fb); gl.viewport(0, 0, state.shadow.w, state.shadow.h);
-      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      drawBatch(batches.shadow, 1, .15, 0, 0);
-      gl.bindTexture(gl.TEXTURE_2D, state.shadow.tex); gl.generateMipmap(gl.TEXTURE_2D);
       // 5. Underwater scene: bed, then creatures.
       gl.disable(gl.BLEND);
       gl.bindFramebuffer(gl.FRAMEBUFFER, state.scene.fb); gl.viewport(0, 0, state.scene.w, state.scene.h);
       p = P.bed; gl.useProgram(p);
       setBed(p);
-      gl.uniform1f(p.u('uCausticK'), env.caustic); gl.uniform1f(p.u('uShadowK'), env.shadow); gl.uniform3fv(p.u('uCausticTint'), env.causticTint);
+      gl.uniform1f(p.u('uCausticK'), causticK); gl.uniform1f(p.u('uShadowK'), env.shadow); gl.uniform3fv(p.u('uCausticTint'), env.causticTint);
       const fo = 11 * Math.min(1.2, Math.min(w, h) / 800);
       const bu = state.bed.u, bv = state.bed.v, sx = env.shadowDir[0] * fo / w, sy = env.shadowDir[1] * fo / h;
       gl.uniform2f(p.u('uFloatShift'), bu[0] * sx + bu[1] * sy, bv[0] * sx + bv[1] * sy);
@@ -952,7 +981,7 @@ void main(){
       // eased off the sharpening too: a body seen through moving water is never razor-edged, and
       // the softer outline is what stops the sprite reading as a cut-out.
       const video = !!state.videoBed;
-      drawBatch(batches.under, 0, video ? .12 : -.9, env.caustic * (video ? .85 : .35));  // sharper mip: keeps the koi's scales readable at pond size
+      drawBatch(batches.under, 0, video ? .12 : -.9, causticK * (video ? .85 : .35));  // sharper mip: keeps the koi's scales readable at pond size
       // 6. Water surface: slopes and glitter at reduced resolution, then refraction, sky and grading at full.
       gl.disable(gl.BLEND);
       gl.bindFramebuffer(gl.FRAMEBUFFER, state.surface.fb); gl.viewport(0, 0, state.surface.w, state.surface.h);
@@ -966,19 +995,19 @@ void main(){
       gl.uniform2f(p.u('uView'), w, h); gl.uniform1f(p.u('uRefract'), env.refract); gl.uniform1f(p.u('uGlint'), env.glint); gl.uniform1f(p.u('uSkyK'), env.skyK);
       gl.uniform1f(p.u('uVignette'), env.vignette); gl.uniform1f(p.u('uMoon'), env.moon); gl.uniform1f(p.u('uBright'), env.bright); gl.uniform1f(p.u('uSat'), env.sat); gl.uniform1f(p.u('uShade'), env.shade);
       gl.uniform3fv(p.u('uGlintColor'), env.glintColor); gl.uniform3fv(p.u('uSky'), env.sky); gl.uniform3fv(p.u('uTint'), env.tint); gl.uniform3fv(p.u('uSun'), env.sun);
-      gl.uniform1f(p.u('uCloudShade'), env.cloudShade); gl.uniform1f(p.u('uMist'), env.mist || 0); gl.uniform1f(p.u('uFlash'), env.flash || 0);
+      gl.uniform1f(p.u('uCloudShade'), cloudShade); gl.uniform1f(p.u('uMist'), env.mist || 0); gl.uniform1f(p.u('uFlash'), env.flash || 0);
       setBed(p); gl.uniform4fv(p.u('uMoonDisc'), env.moonDisc); gl.uniform1f(p.u('uTime'), time);
       bindTex(0, state.scene.tex); gl.uniform1i(p.u('uScene'), 0); bindTex(1, state.surface.tex); gl.uniform1i(p.u('uSurface'), 1);
       bindTex(2, noiseTex); gl.uniform1i(p.u('uNoise'), 2); bindTex(3, floatTex); gl.uniform1i(p.u('uFloat'), 3); bindTex(4, state.cloud.tex); gl.uniform1i(p.u('uCloud'), 4);
       bindTex(5, bedTex); gl.uniform1i(p.u('uBed'), 5);
       drawQuad();
       // Leaves and flowers above the water.
-      if (batches.floaters.ni) {
+      if (batches.floaters.ni && !lean) {
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         p = P.floater; gl.useProgram(p);
         gl.uniform2f(p.u('uView'), w, h); gl.uniform1f(p.u('uBright'), env.bright); gl.uniform1f(p.u('uSat'), env.sat); gl.uniform1f(p.u('uVignette'), env.vignette); gl.uniform1f(p.u('uShade'), env.shade); gl.uniform3fv(p.u('uTint'), env.tint);
         gl.uniform1f(p.u('uSnow'), env.snowCover || 0); gl.uniform1f(p.u('uSkyK'), env.skyK); gl.uniform3fv(p.u('uSky'), env.sky);
-        gl.uniform1f(p.u('uWet'), env.wetCover || 0); gl.uniform1f(p.u('uRain'), env.rainK || 0); gl.uniform1f(p.u('uTime'), time); gl.uniform1f(p.u('uCloudShade'), env.cloudShade);
+        gl.uniform1f(p.u('uWet'), env.wetCover || 0); gl.uniform1f(p.u('uRain'), env.rainK || 0); gl.uniform1f(p.u('uTime'), time); gl.uniform1f(p.u('uCloudShade'), cloudShade);
         gl.uniform1f(p.u('uMist'), env.mist || 0); gl.uniform1f(p.u('uFlash'), env.flash || 0);
         bindTex(0, bedTex); gl.uniform1i(p.u('uBed'), 0); bindTex(1, state.surface.tex); gl.uniform1i(p.u('uSurface'), 1); bindTex(2, noiseTex); gl.uniform1i(p.u('uNoise'), 2); bindTex(3, state.cloud.tex); gl.uniform1i(p.u('uCloud'), 3);
         bindTex(4, floatTex); gl.uniform1i(p.u('uFloat'), 4);
@@ -987,12 +1016,14 @@ void main(){
       // 7. Things on and above the surface.
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       drawBatch(batches.surface, 0, 0, 0);
-      drawBatch(batches.plantShadow, 1, .4, 0, 1);
       drawBatch(batches.plants, 3, -.8, 0, 0, env);
-      drawBatch(batches.airShadow, 1, 2.6, 0, 1);
       drawBatch(batches.air, 0, -.2, 0);
-      gl.blendFunc(gl.ONE, gl.ONE);
-      drawBatch(batches.glow, 2, 0, 0);
+      if (!lean) {
+        drawBatch(batches.plantShadow, 1, .4, 0, 1);
+        drawBatch(batches.airShadow, 1, 2.6, 0, 1);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        drawBatch(batches.glow, 2, 0, 0);
+      }
       for (const l of LAYERS) batches[l].reset();
       // Allocation and texture uploads can fail with a GL error, without throwing in JavaScript.
       if (checkFrame) { checkFrame = false; if (gl.getError() !== gl.NO_ERROR) throw Error('pond WebGL frame failed'); }
