@@ -543,7 +543,7 @@ void main(){
     if (!gl) return null;
     const resources = { Shader: new Set(), Program: new Set(), Texture: new Set(), Framebuffer: new Set(), Buffer: new Set(), VertexArray: new Set() };
     let lost = false, disposed = false, checkFrame = true, clearState = () => {};
-    const state = { w: 1, h: 1, dpr: 1, quality: 'high', displayMode: 'auto', scene: null, shadow: null, caustic: null, surface: null, cloud: null, sim: [null, null], simW: 1, simH: 1, simAcc: 0, cloudCleared: false, videoTexBed: null, videoTexReady: false, bed: { u: [1, 0, 0], v: [0, 1, 0], turn: 0 } };
+    const state = { w: 1, h: 1, dpr: 1, quality: 'high', displayMode: 'auto', scene: null, shadow: null, caustic: null, surface: null, cloud: null, sim: [null, null], simW: 1, simH: 1, simAcc: 0, cloudCleared: false, causticFrame: 0, causticDirty: true, videoTexBed: null, videoTexReady: false, bed: { u: [1, 0, 0], v: [0, 1, 0], turn: 0 } };
     function track(kind, resource) {
       if (!resource) throw Error(`pond ${kind} unavailable`);
       resources[kind].add(resource); return resource;
@@ -665,7 +665,7 @@ void main(){
       bedTex = floatTex = bedImage = floatMask = null;
       // The twin only exists to make the clip loop; it must not outlive the renderer.
       state.xf = state.videoBed = state.lastVideoBed = null; state.videoRetryAt = 0;
-      state.videoTexBed = null; state.videoTexReady = false; state.cloudCleared = false;
+      state.videoTexBed = null; state.videoTexReady = false; state.cloudCleared = false; state.causticFrame = 0; state.causticDirty = true;
       if (state.twin) {
         try { const t = state.twin; t.pause(); t.removeAttribute('src'); t.load(); t.remove(); } catch (error) { /* already detached */ }
         state.twin = null;
@@ -682,7 +682,7 @@ void main(){
       if (canvas.width !== cw) canvas.width = cw;
       if (canvas.height !== ch) canvas.height = ch;
       freeTarget(state.scene); freeTarget(state.shadow); freeTarget(state.caustic); freeTarget(state.surface); freeTarget(state.cloud); state.sim.forEach(freeTarget);
-      state.cloudCleared = false;
+      state.cloudCleared = false; state.causticDirty = true;
       state.scene = target(canvas.width, canvas.height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
       // Shadows at half resolution keep a fish's outline (a smaller target averaged thin bodies away to nothing);
       // mipmaps let the bed blur them where the light is soft.
@@ -888,7 +888,10 @@ void main(){
           gl.bindFramebuffer(gl.FRAMEBUFFER, state.sim[1].fb); drawQuad(); state.sim.reverse();
         }
         drops.length = 0;
-        state.simAcc = Math.min(state.simAcc + dt * 90, 4);
+        // 45 Hz instead of 90: a ripple front still spreads smoothly at 30 fps while the number of
+        // full-screen simulation passes drops by about half. Fish wakes keep the field alive, so
+        // gating on "quiet water" would rarely skip anything; the fixed rate is the real lever.
+        state.simAcc = Math.min(state.simAcc + dt * 45, 2);
         const p = P.sim; gl.useProgram(p); gl.uniform2f(p.u('uTexel'), 1 / state.simW, 1 / state.simH); gl.uniform1f(p.u('uDamp'), .975); gl.uniform1f(p.u('uAspect'), aspect); gl.uniform1f(p.u('uFlatAxis'), flatAxis);
         setBed(p); bindTex(1, floatTex); gl.uniform1i(p.u('uFloat'), 1);
         while (state.simAcc >= 1) {
@@ -897,12 +900,18 @@ void main(){
           gl.bindFramebuffer(gl.FRAMEBUFFER, state.sim[1].fb); drawQuad(); state.sim.reverse();
         }
       } else drops.length = 0;
-      // 2. Caustics at reduced resolution.
+      // 2. Caustics at reduced resolution, recomputed every other frame. The light pattern drifts
+      // slowly, so reusing last frame's texture is imperceptible and saves a full-screen pass.
       gl.disable(gl.BLEND);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, state.caustic.fb); gl.viewport(0, 0, state.caustic.w, state.caustic.h);
-      let p = P.caustic; gl.useProgram(p);
-      gl.uniform1f(p.u('uTime'), time); gl.uniform1f(p.u('uCell'), env.causticCell); gl.uniform2f(p.u('uView'), w, h);
-      bindTex(0, noiseTex); gl.uniform1i(p.u('uNoise'), 0); drawQuad();
+      state.causticFrame = (state.causticFrame || 0) + 1;
+      let p;
+      if (state.causticDirty || state.causticFrame % 2 === 0) {
+        state.causticDirty = false;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, state.caustic.fb); gl.viewport(0, 0, state.caustic.w, state.caustic.h);
+        p = P.caustic; gl.useProgram(p);
+        gl.uniform1f(p.u('uTime'), time); gl.uniform1f(p.u('uCell'), env.causticCell); gl.uniform2f(p.u('uView'), w, h);
+        bindTex(0, noiseTex); gl.uniform1i(p.u('uNoise'), 0); drawQuad();
+      }
       // 3. Cloud shadows drifting over the pond: everything lit by the sun reads this.
       gl.bindFramebuffer(gl.FRAMEBUFFER, state.cloud.fb); gl.viewport(0, 0, state.cloud.w, state.cloud.h);
       if (env.cloudCover > 0) {

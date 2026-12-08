@@ -277,3 +277,11 @@ test('sprite 四角临时数组复用仍保留原坐标、UV 和三角形索引�
   assert.deepEqual(mock.bufferUploads.find(u => u.target === mock.gl.ELEMENT_ARRAY_BUFFER).values, [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
   renderer.dispose(); assertReleased(mock);
 });
+
+test('渲染降载：水波迭代降到45Hz且焦散隔帧重算，重建时强制刷新',()=>{
+  const gl=fs.readFileSync(require.resolve('../gl.js'),'utf8');
+  assert.match(gl,/state\.simAcc = Math\.min\(state\.simAcc \+ dt \* 45, 2\)/,'水波迭代须降到 45Hz');
+  assert.match(gl,/state\.causticFrame = \(state\.causticFrame \|\| 0\) \+ 1/,'焦散须有帧计数');
+  assert.match(gl,/if \(state\.causticDirty \|\| state\.causticFrame % 2 === 0\)/,'焦散须隔帧重算');
+  assert.match(gl,/state\.causticDirty = true/,'纹理重建后须强制刷新，避免首帧读未定义纹理');
+});
