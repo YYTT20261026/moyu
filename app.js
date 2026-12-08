@@ -106,8 +106,17 @@ if(wallpaperMode)document.body.classList.add('wallpaper');
 if(panelMode)document.body.classList.add('panel-only');
 const prefersReduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 if(prefersReduced&&!saved){settings.speed=.4;settings.quality='eco';document.body.classList.add('reduced-motion');}
+// Older saves of hand-added koi kept the random baseSize of the template instead of the size picked
+// in the form, so the panel claimed they had grown before they had eaten anything. Reconcile that
+// once on load: what cannot be explained by meals becomes the arrival size.
+function normalizeGrowth(f){
+  const base=Number(f.baseSize)||f.size;
+  const gain=Math.min(.42,Math.log1p(Math.max(0,(f.eaten||0)-(f.growthBase||0)))*.055);
+  if(f.size>base*(1+gain)+.01)f.baseSize=Math.min(f.size,f.size/(1+gain));
+}
 // A first visit gets the same 24 koi in every window that opens at once (each desktop screen, say), so they agree from the start.
 const fish=saved?.fish||Array.from({length:24},(_,i)=>({...createFish(i,randomSeed(i*7+3)),id:`koi-${i+1}`}));
+fish.forEach(normalizeGrowth);
 const sound=new PondAudio.PondAudio();sound.configure(settings);
 let canvas=$('#world');const labels=$('#labels');let labelCtx=null;
 const simulation=new PondSimulation(fish,innerWidth,innerHeight,Math.random);
@@ -172,7 +181,7 @@ function applyExternalSave(raw){let data;try{data=JSON.parse(raw);}catch{return;
   const newer=(Number(data.rev)||0)>rev,byId=new Map(simulation.fish.map(f=>[f.id,f]));
   if(s.daily?.date===daily.date)daily.count=Math.max(daily.count,clamp(Number(s.daily.count)||0,0,999999));
   if(newer){rev=Number(data.rev);const quality=settings.quality,auto=settings.autoWeather;readSettings(s.settings);if(!settings.autoDowngrade)forceNoDowngrade();setFeedMode(settings.feedMode);
-    const next=s.fish.map(src=>{const f=byId.get(src.id);if(!f)return src;const look=f.palette!==src.palette||f.seed!==src.seed||f.size!==src.size||marksHash(f.marks)!==marksHash(src.marks);
+    const next=s.fish.map((src,i)=>{const f=byId.get(src.id);if(!f){const fresh=createFish(i,randomSeed(Number(src.seed)||i+8));Object.assign(fresh,src);normalizeGrowth(fresh);simulation.confineFish(fresh);return fresh;}const look=f.palette!==src.palette||f.seed!==src.seed||f.size!==src.size||marksHash(f.marks)!==marksHash(src.marks);
       Object.assign(f,{name:src.name,palette:src.palette,size:src.size,baseSize:src.baseSize,growthBase:src.growthBase||0,seed:src.seed,marks:src.marks,friend:src.friend,eaten:Math.max(f.eaten,src.eaten)});if(look)f.spriteReady=false;return f;});
     for(const f of simulation.fish)if(!next.includes(f)&&scene){scene.drop(f.x*width,f.y*height,12*scene.scale,.8);scene.wakes.delete(f);}
     simulation.fish.splice(0,simulation.fish.length,...next);simulation.fish.forEach((f,i)=>{if(f.spriteCell!==i)f.spriteReady=false;});uploadSprites();
@@ -942,7 +951,7 @@ function renderFish(){const content=$('#panel-content');content.innerHTML=`<p cl
     persist();renderCollection();
     toast(`已还原 ${grown.length} 尾锦鲤的体型，吃食记录都还在`);
   });
-  $('#add-fish-form').addEventListener('submit',e=>{e.preventDefault();if(simulation.fish.length>=60)return toast('池塘最多容纳 60 尾锦鲤');const f={...createFish(simulation.fish.length),palette:previewFish.palette,size:clamp(previewFish.size,KOI_SIZE.min,KOI_SIZE.max),seed:previewFish.seed,marks:previewFish.marks.map(m=>({...m}))};f.name=$('#fish-name').value.trim().slice(0,12)||f.name;simulation.fish.push(f);simulation.confineFish(f);uploadSprites();$('#fish-name').value='';updateMeta();persist();renderCollection();toast(`${f.name} 已游入池塘`);});renderCollection();ensureFrame();}
+  $('#add-fish-form').addEventListener('submit',e=>{e.preventDefault();if(simulation.fish.length>=60)return toast('池塘最多容纳 60 尾锦鲤');const size=clamp(previewFish.size,KOI_SIZE.min,KOI_SIZE.max);const f={...createFish(simulation.fish.length),palette:previewFish.palette,size,baseSize:size,growthBase:0,eaten:0,seed:previewFish.seed,marks:previewFish.marks.map(m=>({...m}))};f.name=$('#fish-name').value.trim().slice(0,12)||f.name;simulation.fish.push(f);simulation.confineFish(f);uploadSprites();$('#fish-name').value='';updateMeta();persist();renderCollection();toast(`${f.name} 已游入池塘`);});renderCollection();ensureFrame();}
 // The preview shows the koi that is about to be added, so it also names the temperament she will get.
 function syncPreviewTemper(){
   const el=$('#preview-temper');
@@ -959,14 +968,20 @@ dot.title=since<300000?'刚吃过':since<1800000?'还不太饿':'有点饿了，
 thumb.append(dot);
 thumb.title='看看这尾鱼的小传';
 thumb.addEventListener('click',()=>{if(compareWith&&compareWith!==f)renderCompare(compareWith,f);else renderFishDetail(f);});
+const base=f.baseSize||f.size,maxSize=Math.min(KOI_SIZE.max,base*1.42);
+const grew=base>0?(f.size/base-1)*100:0;
+// The bar is how much of this koi's *possible* growth is used, not how far she is from a generic
+// +42%: a koi already at the 1.0 cap is full, with no room left no matter what her base size was.
+const progress=maxSize>base+.001?clamp((f.size-base)/(maxSize-base),0,1):1;
 const grow=document.createElement('div');grow.className='grow-bar';
-// The bar tracks the current build, not lifetime meals, so restoring a koi empties it even though
-// the appetite record keeps counting.
-grow.innerHTML=`<i style="width:${(Math.min(1,Math.log1p(Math.max(0,f.eaten-(f.growthBase||0)))*.055/.42)*100).toFixed(1)}%"></i>`;
-grow.title=`吃过 ${f.eaten} 粒`;
+grow.innerHTML=`<i style="width:${(progress*100).toFixed(1)}%"></i>`;
+grow.title=`来时 ${base.toFixed(2)} · 上限 ${maxSize.toFixed(2)} · 吃过 ${f.eaten} 粒`;
+const sizeNote=document.createElement('span');sizeNote.className='size-note';
+sizeNote.textContent=`体型 ${f.size.toFixed(2)} · ${progress>=.999?'已到上限':`上限 ${maxSize.toFixed(2)}`}`;
+sizeNote.title=`来时 ${base.toFixed(2)} · 长大 ${grew.toFixed(0)}% · 吃过 ${f.eaten} 粒`;
 const foot=document.createElement('div');foot.className='fish-tile-foot';const name=document.createElement('span');name.textContent=f.name;const edit=document.createElement('button');edit.className='edit-fish';edit.textContent='改名';edit.setAttribute('aria-label',`给${f.name}改名`);edit.addEventListener('click',()=>{const input=document.createElement('input');input.type='text';input.value=f.name;input.maxLength=12;input.setAttribute('aria-label','锦鲤新名字');input.style.cssText='padding:5px;min-width:0;font-size:10px';name.replaceWith(input);edit.textContent='保存';edit.setAttribute('aria-label',`保存${f.name}的新名字`);let done=false;const commit=()=>{if(done)return;done=true;f.name=input.value.trim().slice(0,12)||f.name;persist();renderCollection();toast('名字已保存');};edit.onclick=commit;input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();commit();}if(e.key==='Escape'){e.stopPropagation();renderCollection();}});input.focus();input.select();},{once:true});const release=document.createElement('button');release.className='edit-fish release-fish';release.textContent='放生';release.setAttribute('aria-label',`放生${f.name}`);let armed=0;release.addEventListener('click',()=>{if(simulation.fish.length<=1)return toast('池塘里至少留一尾锦鲤');if(!armed){release.textContent='确认放生';release.classList.add('armed');armed=setTimeout(()=>{armed=0;release.textContent='放生';release.classList.remove('armed');},3000);return;}clearTimeout(armed);releaseFish(f);});const temper=document.createElement('b');temper.className='temper';temper.textContent=TEMPER_LABEL[f.temper]||'';temper.title=TEMPER_NAME[f.temper]||'';
 const label=document.createElement('span');label.className='fish-tile-name';label.append(name,temper);
-const actions=document.createElement('span');actions.className='fish-actions';actions.append(edit,release);foot.append(label,actions);tile.append(thumb,grow,foot);grid.append(tile);}}
+const actions=document.createElement('span');actions.className='fish-actions';actions.append(edit,release);foot.append(label,actions);tile.append(thumb,grow,sizeNote,foot);grid.append(tile);}}
 // A koi's own page: how long she has been here, what she has eaten, who she swims beside.
 // How much the whole pond has eaten over the last seven days.
 function weeklyEaten(){if(!daily||!daily.eaten)return 0;return Object.keys(daily.eaten).reduce((n,k)=>n+(daily.eaten[k]||0),0);}
@@ -982,9 +997,18 @@ function renderFishDetail(f){
   const age=koiAge(f);
   $('#panel-title').textContent=f.name;
   $('#panel-eyebrow').textContent='A KOI YOU RAISED';
-  $('#panel-content').innerHTML=`<div class="koi-profile"><div class="profile-fish" id="profile-fish"></div><p class="profile-line">${PALETTES[f.palette].name} · ${TEMPER_NAME[f.temper]||'随缘'}</p><ul class="profile-stats">${days?`<li><span>陪伴</span><strong>${days} 天</strong></li>`:''}${age?`<li><span>年纪</span><strong>${AGE_NAME[age.stage]}</strong></li>`:''}<li><span>吃下</span><strong>${f.eaten} 粒</strong></li><li><span>体型</span><strong>${grew>=1?`比来时大 ${grew.toFixed(0)}%`:'刚来时的样子'}</strong></li>${friend?`<li><span>常和</span><strong>${friend.name} 一起游</strong></li>`:'<li><span>常和</span><strong class="muted">还没看出来，多陪它们游一会儿</strong></li>'}${f.marks&&f.marks.length?'<li><span>身上</span><strong>有你画的纹</strong></li>':''}</ul><div class="profile-actions"><button class="edit-fish" id="profile-back">← 回到小伙伴</button><button class="edit-fish" id="profile-find">在池中找它</button><button class="edit-fish" id="profile-compare">和一尾比一比</button><button class="edit-fish" id="profile-restore">还原体型</button><button class="edit-fish release-fish" id="profile-release">放生</button></div></div>`;
+  $('#panel-content').innerHTML=`<div class="koi-profile"><button class="edit-fish profile-top-back" id="profile-top-back">← 返回小伙伴</button><div class="profile-fish" id="profile-fish"></div><p class="profile-line">${PALETTES[f.palette].name} · ${TEMPER_NAME[f.temper]||'随缘'}</p><ul class="profile-stats">${days?`<li><span>陪伴</span><strong>${days} 天</strong></li>`:''}${age?`<li><span>年纪</span><strong>${AGE_NAME[age.stage]}</strong></li>`:''}<li><span>吃下</span><strong>${f.eaten} 粒</strong></li><li><span>体型</span><strong>${grew>=1?`比来时大 ${grew.toFixed(0)}%`:'刚来时的样子'}</strong></li>${friend?`<li><span>常和</span><strong>${friend.name} 一起游</strong></li>`:'<li><span>常和</span><strong class="muted">还没看出来，多陪它们游一会儿</strong></li>'}${f.marks&&f.marks.length?'<li><span>身上</span><strong>有你画的纹</strong></li>':''}</ul><div class="form-row"><label for="profile-size">调整体型</label><input id="profile-size" type="range" min="${KOI_SIZE.min}" max="${KOI_SIZE.max}" step="0.01" value="${f.size.toFixed(2)}"/><span class="small-note" id="profile-size-value">${f.size.toFixed(2)}</span></div><p class="small-note">改完会以新体型作为成长起点，之后的吃食再让它慢慢长大。</p><div class="profile-actions"><button class="edit-fish" id="profile-back">← 回到小伙伴</button><button class="edit-fish" id="profile-find">在池中找它</button><button class="edit-fish" id="profile-compare">和一尾比一比</button><button class="edit-fish" id="profile-restore">还原体型</button><button class="edit-fish release-fish" id="profile-release">放生</button></div></div>`;
   $('#profile-fish').append(thumbnail(f,300,168));
-  $('#profile-back').addEventListener('click',()=>{$('#panel-title').textContent='我的锦鲤';$('#panel-eyebrow').textContent='MEET YOUR LITTLE FRIENDS';renderFish();});
+  $('#profile-size')?.addEventListener('input',e=>{$('#profile-size-value').textContent=Number(e.target.value).toFixed(2);});
+  $('#profile-size')?.addEventListener('change',e=>{
+    const next=clamp(Number(e.target.value),KOI_SIZE.min,KOI_SIZE.max);
+    if(Math.abs(next-f.size)<.005)return;
+    f.size=next;f.baseSize=next;f.growthBase=f.eaten;f.spine=null;
+    persist();renderFishDetail(f);toast(`「${f.name}」的体型已调整为 ${next.toFixed(2)}`);
+  });
+  const backToCollection=()=>{$('#panel-title').textContent='我的锦鲤';$('#panel-eyebrow').textContent='MEET YOUR LITTLE FRIENDS';renderFish();};
+  $('#profile-back')?.addEventListener('click',backToCollection);
+  $('#profile-top-back')?.addEventListener('click',backToCollection);
   $('#profile-find').addEventListener('click',()=>{
     // On the desktop, ask the wallpapers to ripple around her; in a plain window, mark her here.
     if(panelMode&&window.chrome?.webview){try{window.chrome.webview.postMessage('panel-find:'+f.id);}catch{}}

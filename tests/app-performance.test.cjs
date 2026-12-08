@@ -14,7 +14,7 @@ function page(mode='panel'){
   class Image{constructor(){counts.images++;this.naturalWidth=this.width=3840;this.naturalHeight=this.height=2160;}set src(v){queueMicrotask(()=>this.onload?.());}decode(){return Promise.resolve();}}
   class Audio{constructor(){this.active=false;}configure(){}async setActive(v){counts.audio++;this.active=v;return v;}tap(){}}
   const window={chrome:{webview:{postMessage(){}}},dispatchEvent(){},PondCore:core};
-  const global={window,document,console:{warn(){},info(){}},Event:class{},Image,URLSearchParams,innerWidth:1280,innerHeight:720,devicePixelRatio:2,location:{search:`?mode=${mode}`,protocol:'https:'},localStorage:{getItem(){return null;},setItem(){}},matchMedia(){return{matches:false};},setTimeout(){return ++id;},clearTimeout(){},setInterval(){return ++id;},clearInterval(){},requestAnimationFrame(fn){raf.set(++id,fn);return id;},cancelAnimationFrame(n){raf.delete(n);},addEventListener(type,fn){events.set(type,fn);},performance:{now(){return 100;}},PondCore:core,PondAudio:{PondAudio:Audio,NATURE_DEFAULTS:{},MUSIC:[],WATERS:[],applyNaturePreset(){}},PondArt:{miscSprites(preview){counts[preview?'previewSprites':'fullSprites']++;return{};},fishSprite(){return{};}},PondGL:{FISH_PPU:3.5,createRenderer(canvas){counts.renderers++;return {canvas,kind:'webgl2',resize(){},imageToScreen(x,y){return[x/2,y/2];},setFish(){},prepareBackground(){},setBackground(){},render(){counts.frames++;return true;},dispose(){}};}},PondScene:{floatMask(){return{width:1920,height:1080};},moonPhase(){return{name:'新月'};},drawKoi2D(){},PondScene:class{constructor(R){this.R=R;this.chats=[];this.events=[];}setSeason(){}layout(){counts.layouts++;}update(){}setLook(){}draw(){}shelterPoints(){return[];}}}};
+  const global={window,document,console:{warn(){},info(){}},Event:class{},Image,URLSearchParams,innerWidth:1280,innerHeight:720,devicePixelRatio:2,location:{search:`?mode=${mode}`,protocol:'https:'},localStorage:{getItem(){return null;},setItem(){}},matchMedia(){return{matches:false};},setTimeout(){return ++id;},clearTimeout(){},setInterval(){return ++id;},clearInterval(){},requestAnimationFrame(fn){raf.set(++id,fn);return id;},cancelAnimationFrame(n){raf.delete(n);},addEventListener(type,fn){events.set(type,fn);},performance:{now(){return 100;}},PondCore:core,PondAudio:{PondAudio:Audio,NATURE_DEFAULTS:{},MUSIC:[],WATERS:[],applyNaturePreset(){}},PondArt:{miscSprites(preview){counts[preview?'previewSprites':'fullSprites']++;return{};},fishSprite(){return{};}},PondGL:{FISH_PPU:3.5,createRenderer(canvas){counts.renderers++;return {canvas,kind:'webgl2',resize(){},imageToScreen(x,y){return[x/2,y/2];},setFish(){},prepareBackground(){},setBackground(){},render(){counts.frames++;return true;},dispose(){}};}},PondScene:{floatMask(){return{width:1920,height:1080};},moonPhase(){return{name:'新月'};},drawKoi2D(){},PondScene:class{constructor(R){this.R=R;this.chats=[];this.events=[];this.wakes=new Set();}setSeason(){}layout(){counts.layouts++;}update(){}setLook(){}draw(){}drop(){}highlight(){}shelterPoints(){return[];}}}};
   const context=vm.createContext(global);vm.runInContext(app,context);
   return{context,counts,raf,events,nodes,run(code){return vm.runInContext(code,context);}};
 }
@@ -26,6 +26,36 @@ test('面板启动不解码底图、不创建渲染器或完整精灵，设置�
   const save={rev:Date.now()+100,fish:[{...core.createFish(0),name:'同步鱼',eaten:7}],settings:{season:'summer'},daily:{date:p.run('dayKey()'),count:3}};
   p.context.raw=JSON.stringify(save);p.run('window.__pondSync(raw)');assert.equal(p.run('simulation.fish[0].name'),'同步鱼');assert.equal(p.run('settings.season'),'summer');assert.equal(p.counts.renderers,0);
   assert.deepEqual([p.nodes.get('#labels').width,p.nodes.get('#labels').height],[1,1]);
+});
+test('跨窗口同步新鱼必须补齐运行态坐标，不能把没有 x/y 的存档对象放进池塘',async()=>{
+  const p=page('corner');await new Promise(resolve=>setImmediate(resolve));
+  const src=core.createFish(0);delete src.x;delete src.y;delete src.angle;delete src.phase;delete src.v;
+  const save={rev:Date.now()+100,fish:[src],settings:{},daily:{date:p.run('dayKey()'),count:0}};
+  p.context.raw=JSON.stringify(save);p.run('window.__pondSync(raw)');
+  const f=p.run('simulation.fish[0]');
+  assert.ok(Number.isFinite(f.x)&&Number.isFinite(f.y),'新鱼必须有有效的初始位置');
+  assert.equal(f.id,src.id);assert.equal(f.name,src.name);
+});
+test('锦鲤列表卡片可视化当前体型与相对来时的成长',()=>{
+  assert.match(app,/const base=f\.baseSize\|\|f\.size,maxSize=Math\.min\(KOI_SIZE\.max,base\*1\.42\)/,'须按来时体型与实际可达上限计算成长');
+  assert.match(app,/sizeNote\.textContent=`体型 \$\{f\.size\.toFixed\(2\)\} · \$\{progress>=\.999\?'已到上限':`上限 \$\{maxSize\.toFixed\(2\)\}`\}`/,'卡片须显示当前体型与该鱼自身的上限');
+  assert.match(app,/tile\.append\(thumb,grow,sizeNote,foot\)/,'体型标签须进入列表卡片');
+  const css=fs.readFileSync(require.resolve('../style.css'),'utf8');
+  assert.match(css,/\.size-note\{[^}]*text-overflow:ellipsis/,'体型标签须有紧凑样式');
+  assert.match(app,/const progress=maxSize>base\+\.001\?clamp\(\(f\.size-base\)\/\(maxSize-base\),0,1\):1/,'进度条须表示已用掉的成长空间，满体型时为满格');
+});
+test('成长数据校正：新鱼记录选中的体型为来时体型，旧存档虚假成长在载入时归零',()=>{
+  assert.match(app,/size,baseSize:size,growthBase:0,eaten:0,seed:previewFish\.seed/,'加鱼时须把滑块选中的体型记为 baseSize');
+  assert.match(app,/function normalizeGrowth\(f\)\{[\s\S]{0,300}if\(f\.size>base\*\(1\+gain\)\+\.01\)f\.baseSize=Math\.min\(f\.size,f\.size\/\(1\+gain\)\);/,'旧存档中吃食无法解释的成长须归正');
+  assert.match(app,/fish\.forEach\(normalizeGrowth\)/,'启动载入时须校正存档');
+  assert.match(app,/normalizeGrowth\(fresh\);simulation\.confineFish\(fresh\)/,'跨窗口同步的新鱼也须校正');
+});
+test('单鱼详情页支持修改体型，修改后作为新的成长起点',()=>{
+  assert.match(app,/id="profile-size" type="range" min="\$\{KOI_SIZE\.min\}" max="\$\{KOI_SIZE\.max\}" step="0\.01"/,'详情页须有体型滑块');
+  assert.match(app,/f\.size=next;f\.baseSize=next;f\.growthBase=f\.eaten;f\.spine=null/,'调整后须以新体型为起点并重建鱼身');
+  assert.match(app,/persist\(\);renderFishDetail\(f\);toast\(`「\$\{f\.name\}」的体型已调整为/,'修改后须保存并刷新页面');
+  assert.match(app,/id="profile-top-back">← 返回小伙伴/,'编辑页顶部须有返回按钮');
+  assert.match(app,/\$\('#profile-top-back'\)\?\.addEventListener\('click',backToCollection\)/,'返回按钮须能回到小伙伴列表');
 });
 test('原生帧探针与窗口动画原生重绘可读动画时钟并强制唤醒停滞帧',async()=>{
   const p=page('corner');await new Promise(resolve=>setImmediate(resolve));
@@ -179,6 +209,8 @@ test('macOS 宿主锁屏休眠冻结渲染：停掉宿主定时器并监听分�
   assert.match(mac,/startLockPolling\(\)/,'启动时须开启锁屏轮询');
   assert.match(mac,/CGSessionCopyCurrentDictionary\(\)[\s\S]{0,120}CGSSessionScreenIsLocked/,'须轮询系统会话的权威锁屏状态');
   assert.match(mac,/guard locked != screenLocked else \{ return \}/,'锁屏状态变化时才切换冻结，避免反复重启定时器');
+  assert.match(mac,/pane\.rects\.contains \{ \$0\.insetBy\(dx: -24, dy: -24\)\.contains\(mouse\) \}/,'指针靠近卡片时须恢复热区刷新，避免首次点击落空');
+  assert.match(mac,/pane\.rects\.contains \{ \$0\.insetBy\(dx: -6, dy: -6\)\.contains\(mouse\) \}/,'热区须有容差，卡片边缘也能点到');
 });
 
 // 自动降级开关：关闭后必须立即回到满精度，并且不再启动自适应判定。

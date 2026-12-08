@@ -265,6 +265,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Finder usually becomes frontmost while another app minimizes. Don't make a WebKit call in
     // that window: it waits on the same compositor that is busy with the window animation.
     if ProcessInfo.processInfo.systemUptime - frontChangeAt < 1.6 { return false }
+    // Another app can stay frontmost while the pointer moves onto the desktop card. Resume rect
+    // polling around the last known controls, or the click catcher still uses stale hot spots and
+    // swallows the first tap on a button.
+    let mouse = NSEvent.mouseLocation
+    if wallpaper.contains(where: { pane in pane.rects.contains { $0.insetBy(dx: -24, dy: -24).contains(mouse) } }) { return true }
     guard let front = NSWorkspace.shared.frontmostApplication else { return true }
     return front.bundleIdentifier == "com.apple.finder"
   }
@@ -434,7 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     for pane in wallpaper where !pane.modal {
       // A drag can carry the pointer off the card's reported rect; keep the catcher receiving the
       // mouse until the page says the drag ended, or the card would stop following the pointer.
-      let hot = pane.dragging || pane.rects.contains { $0.contains(mouse) }
+      let hot = pane.dragging || pane.rects.contains { $0.insetBy(dx: -6, dy: -6).contains(mouse) }
       guard hot != pane.hot else { continue }
       pane.hot = hot
       pane.overlay.ignoresMouseEvents = !hot
