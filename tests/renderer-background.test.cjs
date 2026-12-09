@@ -336,3 +336,28 @@ test('视频底图只分配一次纹理，晴天云影不再逐帧清空',()=>{
   assert.equal(calls.filter(c=>c[0]==='texImage2D').length,0,'后续帧不再重新分配纹理');
   assert.ok(calls.some(c=>c[0]==='texSubImage2D'),'后续帧继续增量上传');
 });
+
+test('视频底图按原生分辨率上传：4K 仙池不再被压到 1280×720',()=>{
+  const {r,calls}=renderer();r.resize(1280,720,1,'high');
+  const env={sun:[-.45,.45,.77],shadowDir:[.7,.72],cloudWind:[20,-7],moonDisc:[0,0,1,0],
+    cloudCover:0,cloudShade:0,caustic:.2,causticCell:80,causticTint:[1,1,1],shadow:.8,
+    water:[.3,.4,.4],refract:14,glint:1,glintColor:[1,1,1],sky:[.8,.8,.8],skyK:.02,
+    vignette:.3,moon:0,bright:1,sat:1,shade:.1,tint:[1,1,1],mist:0,flash:0,wave:.6,ripple:9};
+  const video={readyState:2,videoWidth:3840,videoHeight:2160,duration:15,currentTime:1,
+    src:'assets/xian-scene.mp4',currentSrc:'assets/xian-scene.mp4',cloneNode:()=>null,
+    play:()=>Promise.resolve(),pause(){},load(){},dataset:{seamSeconds:.9}};
+  r.setVideoBed(video);
+  calls.length=0;r.render(3,1/60,env);
+  const first=calls.find(c=>c[0]==='texImage2D');
+  assert.ok(first,'首帧应分配视频纹理');
+  assert.equal(first[4],3840,'仙池视频按 3840 宽上传');
+  assert.equal(first[5],2160,'仙池视频按 2160 高上传');
+  video.currentTime=1.5;
+  calls.length=0;r.render(4,1/60,env);
+  assert.equal(calls.filter(c=>c[0]==='texImage2D').length,0,'同一尺寸的后续帧复用纹理');
+  video.videoWidth=1920;video.videoHeight=1080;video.currentTime=2;
+  calls.length=0;r.render(5,1/60,env);
+  const resized=calls.find(c=>c[0]==='texImage2D');
+  assert.ok(resized,'视频尺寸变化后应重新分配纹理');
+  assert.equal(resized[4],1920);assert.equal(resized[5],1080);
+});

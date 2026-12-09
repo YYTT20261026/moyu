@@ -877,11 +877,15 @@ void main(){
         : frame && frame.currentTime;
       if (frame && !lost && stampNow !== state.bedStamp) {
         state.bedStamp = stampNow;
-        // The clip is 1280×720: upload at native size with LINEAR filtering.
-        // 960×540 threw away detail (sharpness 192 vs 1053 here), 1920×1080 only interpolated
-        // it (380, softer) and cost 2.5× the frame time. Native costs ~5% against 960.
+        // Upload at the clip's native resolution. Dragon Gate is 1280×720; the Xian clip is
+        // 3840×2160, so pinning every scene to 1280×720 threw away all of its 4K detail.
         const vc = state.videoCanvas || (state.videoCanvas = document.createElement('canvas'));
-        if (vc.width !== 1280) { vc.width = 1280; vc.height = 720; }
+        const vw = Math.max(2, Math.round(frame.videoWidth || 1280));
+        const vh = Math.max(2, Math.round(frame.videoHeight || 720));
+        if (vc.width !== vw || vc.height !== vh) {
+          vc.width = vw; vc.height = vh;
+          state.videoTexReady = false; // texture storage must be reallocated at the new size
+        }
         try {
           const g = vc.getContext('2d'), xf = state.xf;
           // Draw over the whole upload canvas. A leftover 960×540 dest rect here leaves the
