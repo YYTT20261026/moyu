@@ -31,9 +31,9 @@ const server=http.createServer(async(req,res)=>{try{
     }finally{await handle.close();}
     return;
   }
-  res.writeHead(200,{...base,'Content-Length':info.size});
   const handle=await open(file,'r');
   try{
+    res.writeHead(200,{...base,'Content-Length':info.size});
     let position=0;
     while(position<info.size){
       const size=Math.min(64*1024,info.size-position),buf=Buffer.allocUnsafe(size);
@@ -42,7 +42,7 @@ const server=http.createServer(async(req,res)=>{try{
       if(!res.write(buf.subarray(0,bytesRead)))await new Promise(done=>res.once('drain',done));
       position+=bytesRead;
     }
+    res.end();
   }finally{await handle.close();}
-  res.end();
-}catch{res.writeHead(404);res.end('Not found');}});
+}catch(e){if(res.headersSent)res.destroy();else{res.writeHead(404);res.end('Not found');}}});
 server.listen(port,'127.0.0.1',()=>console.log(`MoYu → http://localhost:${port}`));

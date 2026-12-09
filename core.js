@@ -52,9 +52,58 @@
   // the pond must plainly read as smaller than one close to the eye without looking like a cut-out.
   // .55→1.45 那版差到 2.6 倍：同一条鱼贴到画面上沿就缩成一小半，换到下沿又胀大一圈，
   // 池子里的鱼看着忽大忽小。收到 1.75 倍，远近还看得懂，但不会让人以为换了一条鱼。
-  function creatureView(t) {
+  // nearGain 是近端放大增量，farScale 是远端基准。farScale 的影响按 (1-t) 衰减，
+  // 到近端 t=1 时完全归零，所以压远端不会带动近处鱼——两个旋钮真正独立。
+  // 默认 farScale=.70、nearGain=.52 时和老公式 .70+.52t 完全一致，其它场景不受影响。
+  // 仙池近端拖到画布外后底边 t≈1，贴镜头的鱼顶到上限显得过大，因此 nearGain 收窄到 .22；
+  // 若还想让远处鱼更小，单独压 farScale 即可，不必再动 nearGain。
+  function creatureView(t, nearGain = .52, farScale = .70, persp) {
     t = clamp(t, 0, 1);
-    return { k: .70 + .52 * t, squash: .78 + .22 * t };
+    return { k: .70 + nearGain * t + (farScale - .70) * (1 - t), squash: .78 + .22 * t,
+      // far = 远水程度（0 近、1 远），仅透视场景给出。乌龟据此收紧/减淡阴影，
+      // 和锦鲤的 farPull / farShade 是同一套读法；无透视场景为 undefined，不受影响。
+      far: persp ? 1 - t : undefined };
+  }
+  // 透视线：两条从画面近端向远处收拢的斜线，远端交汇在同一个消失点 vanish。
+  // 消失点是最远处（t=0），近端两点连线的中点最近（t=1）；画面上一点离消失点越远就越近。
+  // 坐标是 0..1 的归一化画面坐标，和标注器导出的一致。
+  function defaultPerspective() {
+    return { vanish: [.5, 0], near: [[0, 1], [1, 1]] };
+  }
+  // 透视控制点允许落在画布之外——真实透视的消失点常常在画面外很远。
+  // 用 UV 的宽松范围限位，既放得下画面外的点，又不至于让 depthAt 的分母失控。
+  const PERSP_BOUND = { min: -2, max: 3 };
+  // 画面归一化坐标 (x,y) → 远近 t（0 最远、1 最近）。
+  // 兼容旧的三条水平等深线格式 {lines:[{t,y}...]}；老场景没有透视线时按 y 线性。
+  function depthAt(map, x, y) {
+    if (y === undefined) y = x;                 // 兼容旧的 depthAt(map, u)
+    x = clamp(Number(x) || 0, 0, 1);
+    y = clamp(Number(y) || 0, 0, 1);
+    const p = map && map.perspective;
+    if (p && Array.isArray(p.vanish) && p.vanish.length === 2 &&
+        Array.isArray(p.near) && p.near.length === 2 &&
+        p.near.every(q => Array.isArray(q) && q.length === 2)) {
+      const [vx, vy] = p.vanish, [a, b] = p.near;
+      const my = (a[1] + b[1]) / 2;
+      // 远近主要看纵向（离消失点有多远）；横向只做轻微修正，
+      // 否则画面两侧的鱼会比中间大出一截，看着像换了一批鱼。
+      const dx = Math.abs(x - vx) * .15, dy = Math.abs(y - vy);
+      return clamp(Math.hypot(dx, dy) / (Math.abs(my - vy) || 1), 0, 1);
+    }
+    const lines = p && p.lines;
+    if (!Array.isArray(lines) || lines.length < 2) return y;
+    const sorted = lines
+      .map(l => ({ t: clamp(Number(l.t) || 0, 0, 1), y: clamp(Number(l.y) || 0, 0, 1) }))
+      .sort((a, b) => a.y - b.y);
+    if (y <= sorted[0].y) return sorted[0].t;
+    for (let i = 1; i < sorted.length; i++) {
+      const a = sorted[i - 1], b = sorted[i];
+      if (y <= b.y) {
+        const f = b.y > a.y ? (y - a.y) / (b.y - a.y) : .5;
+        return clamp(a.t + (b.t - a.t) * f, 0, 1);
+      }
+    }
+    return sorted[sorted.length - 1].t;
   }
   const POND_MAP = {
     width:DESIGN_SPACE.width,height:DESIGN_SPACE.height,
@@ -217,7 +266,12 @@
         { poly: [[0.70156,0.30625],[0.74102,0.28681],[0.76367,0.35625],[0.72773,0.37431]], dir: [[0.43555,0.57778],[0.48555,0.45347]] },
         { poly: [[0.75469,0.42361],[0.78828,0.44375],[0.76328,0.53611],[0.72188,0.50833]], dir: [[0.43555,0.57778],[0.48555,0.45347]] },
         { poly: [[0.74687,0.80069],[0.79766,0.84167],[0.76484,0.97431],[0.70273,0.93889]], dir: [[0.43555,0.57778],[0.48555,0.45347]] }
-      ]
+      ],
+      // 龙门场景透视：消失点在画面上方 12.5% 处偏右（x=.674），近端仍在画面底边。
+      perspective: {
+        vanish: [0.67383, 0.125],
+        near: [[0, 1], [1, 1]]
+      }
       };
       const cvt = poly => poly.map(([x,y]) => mapPoint([x*0.8,y*0.8]));
       map.waters=map.waters.map(cvt); map.rocks=map.rocks.map(cvt); map.occluders=map.occluders.map(cvt);
@@ -228,13 +282,60 @@
       map.fishMarginScale = .15;
       return { width: DESIGN_SPACE.width, height: DESIGN_SPACE.height, ...map };
     })(),
+    // 仙：来自“仙境鱼池设计”视频的初版标注。坐标为 2560×1440 设计空间，用户可在标注器里继续细调。
+    // 主 pond 是整片青绿水面；中央发光小岛、左右岸石与前景石头从水中扣掉，前景石头同时遮挡鱼。
+    xian: (() => {
+      // 用户用标注器细调后的仙场景标注。waters/rocks/occluders 是 2560×1440 设计空间，nav 已是 UV。
+      // 导出文本里的 “dragon” 是旧版标注器的固定注释，数据与仙场景的 17 点导航 / 6 片石头吻合。
+      const cvt = poly => poly.map(([x, y]) => mapPoint([x * 0.8, y * 0.8]));
+      const map = {
+        waters: [
+          [[207,884],[239,822],[286,800],[716,732],[787,680],[1044,658],[1192,637],[1330,636],[1472,665],[1560,697],[1620,709],[1820,702],[2070,738],[2271,812],[2359,826],[2532,853],[2560,893],[2509,979],[2411,1092],[2363,1170],[2231,1311],[1738,1393],[1312,1411],[850,1440],[420,1335],[56,1161],[26,1063],[119,1044],[136,954],[52,915]]
+        ],
+        rocks: [
+          [[1197,801],[1331,798],[1423,823],[1437,859],[1408,888],[1217,895],[1122,871],[1103,841],[1129,825]],
+          [[5,784],[110,707],[173,693],[225,743],[236,815],[185,862],[89,879],[14,890]],
+          [[2253,720],[2355,706],[2458,734],[2560,778],[2560,864],[2491,839],[2378,817],[2307,796]],
+          [[0,1138],[88,1189],[186,1310],[404,1364],[621,1387],[797,1406],[870,1440],[0,1440]],
+          [[1638,1440],[1780,1398],[2051,1390],[2237,1311],[2368,1232],[2391,1148],[2560,1238],[2560,1440]],
+          [[973,1339],[1101,1310],[1254,1325],[1382,1368],[1434,1440],[922,1440]]
+        ],
+        // 仙池是整片开阔水面，不需要导航点：鱼在水域内自由巡游，
+        // 由 fishMargin / confineFish 管住岸边余量即可。
+        nav: null,
+        occluders: [
+          [[0,1139],[243,1166],[262,1191],[288,1220],[222,1120],[238,1092],[279,1156],[286,1103],[320,1134],[331,1084],[319,1158],[311,1178],[375,1143],[398,1171],[434,1136],[445,1164],[422,1199],[447,1195],[488,1221],[518,1242],[545,1274],[575,1319],[606,1340],[648,1356],[673,1363],[708,1368],[770,1371],[811,1385],[858,1387],[890,1431],[0,1440]],
+          [[1096,1440],[1286,1362],[1329,1362],[1419,1367],[1458,1401],[1494,1345],[1526,1343],[1569,1349],[1636,1345],[1672,1374],[1748,1440]],
+          [[2071,1334],[2130,1263],[2169,1245],[2205,1238],[2227,1237],[2296,1227],[2560,1252],[2560,1436],[2113,1440],[1915,1440]]
+        ],
+        // 用户调好的透视线：消失点在画面 42% 高处；
+        // 近端两点拖到画布外（x≈-0.275 / 1.32，y≈1.10），把透视撑得更开。
+        perspective: {
+          vanish: [0.49921, 0.42016],
+          near: [[-0.275, 1.10713], [1.32211, 1.10102]]
+        }
+      };
+      map.waters = map.waters.map(cvt);
+      map.rocks = map.rocks.map(cvt);
+      map.occluders = map.occluders.map(cvt);
+      // 开阔水面不需要被导航点牵着走，也几乎不留避岸余量：鱼按标注画的水域边界游，
+      // 石台边缘也照标注贴着走，不向外多退一圈。6px 只留一点点贴边余量。
+      // 龙门仍用自己水道里的 fishMarginScale=.15。
+      map.fishMarginPx = 6;
+      return { width: DESIGN_SPACE.width, height: DESIGN_SPACE.height, ...map };
+    })(),
   };
+  // 每张地图都有一份可编辑的等深线；默认线性，和加上这一层之前的表现完全一致。
+  for (const map of Object.values(POND_MAPS)) {
+    if (!map.perspective) map.perspective = defaultPerspective();
+  }
   const SEASONS = {
     spring:{name:'春',title:'春暖花开',image:'assets/pond-runtime.png',thumbnail:'assets/pond-spring-thumb.jpg',weather:'sunny'},
     summer:{name:'夏',title:'绿荫盛夏',image:'assets/pond-summer-runtime.png',thumbnail:'assets/pond-summer-thumb.jpg',weather:'sunny'},
     autumn:{name:'秋',title:'枫染清池',image:'assets/pond-autumn-runtime.png',thumbnail:'assets/pond-autumn-thumb.jpg',weather:'sunny'},
     winter:{name:'冬',title:'白雪映池',image:'assets/pond-winter-runtime.png',thumbnail:'assets/pond-winter-thumb.jpg',weather:'snow'},
-    dragon:{name:'龙',title:'鱼跃龙门',image:'assets/pond-dragon-runtime.png',thumbnail:'assets/pond-dragon-thumb.jpg',weather:'sunny'}
+    dragon:{name:'龙',title:'鱼跃龙门',image:'assets/pond-dragon-runtime.png',thumbnail:'assets/pond-dragon-thumb.jpg',weather:'sunny'},
+    xian:{name:'仙',title:'仙池云雾',image:'assets/pond-xian-runtime.png',thumbnail:'assets/pond-xian-thumb.jpg',weather:'sunny'}
   };
   function polygonSample(points,x,y,out) {
     let inside=false,best=Infinity,qx=0,qy=0,ex=0,ey=0;
@@ -267,7 +368,10 @@
       this.rocks=map.rocks.map(transform);
       // Foreground objects a koi can swim behind: rendered smaller and hazier (see scene.koi).
       this.occluders=(map.occluders||[]).map(transform);
-      this.fishMarginScale=map.fishMarginScale||1;
+      // 0 是合法值（鱼严格按标注边界游），不能用 || 回退成 1。
+      this.fishMarginScale=Number.isFinite(map.fishMarginScale)?map.fishMarginScale:1;
+      // 绝对像素余量（可选）：给了就用它，不再按鱼身大小换算。仙池贴着标注边界游。
+      this.fishMarginPx=Number.isFinite(map.fishMarginPx)?map.fishMarginPx:null;
       this.nav=map.nav?{points:map.nav.points.map(([u,v])=>imageToScreen(u*map.width,v*map.height)),edges:map.nav.edges}:null;
       // 瀑布是一片共用区域：poly 圈出水域，dir:[尾UV, 头UV] 指向上游。
       // 鱼进入区域后按自己的游向与 dir 的点积判定上行还是下行，不再画两片区域。
@@ -550,7 +654,10 @@
       }
       return cached.distance>=margin-1e-6;
     }
-    fishMargin(f) { return ((Math.abs(BODY.tail)+BODY.half+7)*f.size*this.scale+5)*(this.habitat?.fishMarginScale||1); }
+    fishMargin(f) {
+      if(Number.isFinite(this.habitat?.fishMarginPx))return this.habitat.fishMarginPx;
+      return ((Math.abs(BODY.tail)+BODY.half+7)*f.size*this.scale+5)*(Number.isFinite(this.habitat?.fishMarginScale)?this.habitat.fishMarginScale:1);
+    }
     feedingMargin() {
       // Leave room for at least one koi to line up its mouth and turn around a pellet.
       let margin=Infinity;
@@ -1423,6 +1530,20 @@
         if(!Array.isArray(polygon)||polygon.length<3) throw Error(`invalid ${season} boundary polygon`);
         for(const point of polygon) if(!Array.isArray(point)||point.length!==2||point.some(v=>!Number.isFinite(v)||v<0||v>1)) throw Error(`invalid ${season} boundary coordinate`);
       }
+      const p=map.perspective;
+      // 透视点可以在画布外（消失点常在画面外），只要落在宽松限位内即可。
+      const puv=q=>Array.isArray(q)&&q.length===2&&q.every(v=>Number.isFinite(v)&&v>=PERSP_BOUND.min&&v<=PERSP_BOUND.max);
+      if(p&&Array.isArray(p.vanish)) {
+        if(!puv(p.vanish)||!Array.isArray(p.near)||p.near.length!==2||!p.near.every(puv))
+          throw Error(`invalid ${season} perspective lines`);
+      } else if (p) {
+        const lines=p&&p.lines;
+        if(!Array.isArray(lines)||lines.length<2) throw Error(`invalid ${season} perspective lines`);
+        for(const line of lines) {
+          if(!line||!Number.isFinite(line.t)||!Number.isFinite(line.y)||line.t<0||line.t>1||line.y<0||line.y>1)
+            throw Error(`invalid ${season} perspective line`);
+        }
+      }
     }
     return true;
   }
@@ -1431,7 +1552,7 @@
   // fish is clamped to, so a fish made in the panel never comes back a different size.
   // Sprite width is BODY.width = 96, so size 1 is 96px long at pond scale 1: the max is the 96px upper bound.
   const KOI_SIZE = { min: .45, max: 1, initial: 1 };
-  const api={PALETTES,KOI_SIZE,TEMPERS,TEMPER_TRAITS,koiAge,fishPalette,BODY,POND_MAP,POND_MAPS,SEASONS,MAP_GUIDE,DESIGN_SPACE,surfaceView,creatureView,validatePondMaps,PondHabitat,randomSeed,weatherFromCode,seasonFromMonth,clamp,wrap,createFish,updateSpine,fishPose,capsuleHit,PondSimulation,sanitizeSave};
+  const api={PALETTES,KOI_SIZE,TEMPERS,TEMPER_TRAITS,koiAge,fishPalette,BODY,POND_MAP,POND_MAPS,SEASONS,MAP_GUIDE,DESIGN_SPACE,surfaceView,creatureView,defaultPerspective,PERSP_BOUND,depthAt,validatePondMaps,PondHabitat,randomSeed,weatherFromCode,seasonFromMonth,clamp,wrap,createFish,updateSpine,fishPose,capsuleHit,PondSimulation,sanitizeSave};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   else root.PondCore=api;
 })(typeof window!=='undefined'?window:globalThis);

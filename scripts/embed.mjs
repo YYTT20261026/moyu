@@ -33,9 +33,12 @@ await writeStable(`${root}assets/pond-data.js`,`window.POND_LOTUS_IMAGE=${JSON.s
 // Loaded on demand by app.js only when the local media probe fails; http(s) keeps using the .mp4.
 const dragonVideo=`data:video/mp4;base64,${(await readFile(`${root}assets/dragon-scene.mp4`)).toString('base64')}`;
 await writeStable(`${root}assets/dragon-video.js`,`window.POND_DRAGON_VIDEO=${JSON.stringify(dragonVideo)};\n`);
+// 仙 scene uses the same file:// data-URL route; its own clip is embedded on demand.
+const xianVideo=`data:video/mp4;base64,${(await readFile(`${root}assets/xian-scene.mp4`)).toString('base64')}`;
+await writeStable(`${root}assets/xian-video.js`,`window.POND_XIAN_VIDEO=${JSON.stringify(xianVideo)};\n`);
 const audio={};
 for(const [name,file] of Object.entries({lapping:'pond-water',leaves:'leaves-wind',bird:'garden-bird'}))audio[name]=(await readFile(`${root}assets/audio/${file}.wav`)).toString('base64');
 await writeStable(`${root}assets/audio-data.js`,`window.POND_AUDIO=${JSON.stringify(audio)};\n`);
 console.log('已生成内嵌底图 assets/pond-bed.js（4K JPEG q90，仅 file:// 页面加载）与原版荷花、漂浮花叶素材 assets/pond-data.js');
-console.log('已内嵌龙门底图视频 assets/dragon-video.js（同源 data URL，仅 file:// 页面按需加载）');
+console.log('已内嵌龙门/仙 scene 视频 assets/dragon-video.js、assets/xian-video.js（同源 data URL，仅 file:// 页面按需加载）');
 console.log('已内嵌自然水声、树叶风声与鸟鸣，离线打开也可播放。');

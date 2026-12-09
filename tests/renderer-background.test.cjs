@@ -169,7 +169,7 @@ for(const kind of ['webgl2','2d'])test(`${kind}：更换图片后无需 resize�
   );
 });
 
-test('Canvas：仅红通道遮挡水下层，荷花与空中层不被擦除，季节遮罩只提取一次',()=>{
+test('Canvas：前景遮挡优先级最高，所有精灵层与水纹画完后统一擦除，季节遮罩只提取一次',()=>{
   const {r,calls,image,mask}=renderer('2d');r.resize(1280,720,1,'high');
   calls.length=0;r.prepareBackground(image,mask);
   const pixels=calls.find(c=>c[0]==='2d'&&c[1]==='putImageData')[3].data;
@@ -185,9 +185,10 @@ test('Canvas：仅红通道遮挡水下层，荷花与空中层不被擦除，�
   }
   const draws=calls.filter(c=>c[0]==='2d'&&c[1]==='drawImage');
   const cut=draws.findIndex(c=>c[2]==='destination-out');
-  assert.ok(cut>0&&draws[cut-1][3]===under.canvas,'先画水下鱼，再擦除前景区域');
-  assert.ok(draws[cut+1][3]===lotus.canvas,'荷花在前景遮挡之后绘制');
-  assert.ok(draws.some(c=>c[3]===air.canvas&&c[2]==='source-over'),'空中层仍在上方');
+  assert.ok(cut>0,'画完所有层后统一擦除前景区域');
+  assert.ok(draws.slice(0,cut).some(c=>c[3]===under.canvas),'水下鱼在擦除之前绘制');
+  assert.ok(draws.slice(0,cut).some(c=>c[3]===lotus.canvas),'荷花同样受前景遮挡');
+  assert.ok(draws.slice(0,cut).some(c=>c[3]===air.canvas&&c[2]==='source-over'),'空中层也受前景遮挡');
   assert.equal(calls.filter(c=>c[1]==='getImageData').length,0,'连续渲染复用遮罩');
   const nextMask={width:1280,height:720};r.setBackground(image,nextMask);r.render(1,1/60);
   assert.equal(calls.filter(c=>c[1]==='getImageData').length,1,'换季更新遮挡');
@@ -286,7 +287,7 @@ test('四季底图不再预热：只有切过去的那一季才取，默认场�
   assert.ok(!/warmBackgrounds/.test(app),'不应再有预热函数');
   assert.equal((app.match(/loadBackground\(/g)||[]).length,2,'loadBackground 只应有定义与 syncSeason 里那一次调用');
   assert.match(app,/const image=await loadBackground\(season\)/);
-  assert.match(app,/const defaults=\{season:'dragon'/);
+  assert.match(app,/const defaults=\{season:'xian'/);
   assert.match(app,/setBackground\(image,backgroundMask\(season,image\),lightBackdrops\)/);
   const css=fs.readFileSync(require.resolve('../style.css'),'utf8');
   assert.match(css,/#world\{touch-action:none(;|\})/);

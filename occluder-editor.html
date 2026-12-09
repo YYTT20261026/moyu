@@ -46,9 +46,11 @@
 </head>
 <body>
 <header>
-  <h1>龙门标注器</h1>
+  <h1 id="title">场景标注器</h1>
+  <select id="scene" aria-label="选择场景"><option value="dragon">龙门</option><option value="xian">仙</option></select>
   <div id="tabs" style="display:flex;gap:6px;"></div>
   <span class="spacer"></span>
+  <button id="btn-preview">实时预览</button>
   <div id="zoombox">
     <button id="btn-fit">适应窗口</button>
     <button id="btn-100">1:1</button>
@@ -72,13 +74,61 @@
   <span class="hint" id="hint"></span>
 </div>
 
-<div id="stage"><canvas id="cv"></canvas></div>
+<div id="stage">
+  <canvas id="cv"></canvas>
+  <div id="preview" style="display:none;position:absolute;right:12px;top:12px;width:760px;height:428px;min-width:320px;min-height:200px;max-width:calc(100% - 24px);max-height:calc(100% - 24px);z-index:5;border:1px solid #3a4450;border-radius:8px;overflow:hidden;background:#000;box-shadow:0 10px 30px rgba(0,0,0,.55);resize:both;">
+    <div id="pv-head" style="height:26px;display:flex;align-items:center;padding:0 8px;background:#20262f;color:#9aa3b0;font-size:11px;cursor:move;user-select:none;border-bottom:1px solid #2a2f38;">
+      <span>实时预览 · 拖标题移动 · 拖右下角缩放</span>
+      <span style="flex:1"></span>
+      <button id="pv-close" title="关闭预览" style="background:none;border:0;color:#9aa3b0;font-size:16px;line-height:1;padding:0 4px;cursor:pointer;">×</button>
+    </div>
+    <iframe id="pv" title="鱼与波纹实时预览" style="width:100%;height:calc(100% - 26px);border:0;display:block"></iframe>
+  </div>
+</div>
 
 <div id="panel">
   <div id="side">
     <div><b>显示 / 隐藏</b>（点击方块切换）</div>
     <div class="vis" id="vis"></div>
     <div id="stat" class="mono" style="line-height:1.7;"></div>
+    <div id="persp-edit" style="display:none;margin-top:6px;">
+      <div class="hint">上方白点 = 消失点（t=0，最远）· 下方两个彩色点 = 近端（t=1）<br>拖这三个点收放透视；鱼和涟漪按离消失点的距离实时缩放</div>
+      <div style="margin-top:8px;">
+        <label class="hint" style="display:flex;align-items:center;gap:6px;">近处鱼放大
+          <input id="near-gain" type="range" min="0.20" max="0.52" step="0.01" value="0.40">
+          <span class="mono" id="near-gain-v" style="width:34px;">0.40</span>
+        </label>
+        <div class="hint" style="font-size:11px;">近端鱼的大小增益 · 调小近处鱼更小 · 实时预览可见</div>
+      </div>
+      <div style="margin-top:8px;">
+        <label class="hint" style="display:flex;align-items:center;gap:6px;">远处鱼大小
+          <input id="far-scale" type="range" min="0.30" max="0.70" step="0.01" value="0.40">
+          <span class="mono" id="far-scale-v" style="width:34px;">0.40</span>
+        </label>
+        <div class="hint" style="font-size:11px;">远端基准 · 调小远处鱼更小、近处不变 · 实时预览可见</div>
+      </div>
+      <div style="margin-top:8px;border-top:1px solid rgba(255,255,255,.15);padding-top:8px;">
+        <label class="hint" style="display:flex;align-items:center;gap:6px;">叠底融合强度
+          <input id="blend-k" type="range" min="0" max="1" step="0.01" value="0.75">
+          <span class="mono" id="blend-k-v" style="width:34px;">0.75</span>
+        </label>
+        <div class="hint" style="font-size:11px;">鱼龟与视频的正片叠底 · 调大更融进画面但更暗 · 0 关闭</div>
+      </div>
+      <div style="margin-top:8px;">
+        <label class="hint" style="display:flex;align-items:center;gap:6px;">近水融合基底
+          <input id="blend-near" type="range" min="0" max="1" step="0.01" value="0.70">
+          <span class="mono" id="blend-near-v" style="width:34px;">0.70</span>
+        </label>
+        <div class="hint" style="font-size:11px;">近处保留多少融合 · 调大近鱼也融进背景 · 实时预览可见</div>
+      </div>
+      <div style="margin-top:8px;">
+        <label class="hint" style="display:flex;align-items:center;gap:6px;">远水融合基底
+          <input id="blend-far" type="range" min="0" max="1" step="0.01" value="1.00">
+          <span class="mono" id="blend-far-v" style="width:34px;">1.00</span>
+        </label>
+        <div class="hint" style="font-size:11px;">远处保留多少融合 · 调小远鱼少融一点 · 实时预览可见</div>
+      </div>
+    </div>
   </div>
   <div id="out">
     <div class="row">
@@ -90,6 +140,7 @@
         <option value="occluders">occluders</option>
         <option value="waterfall">flow（瀑布区+方向）</option>
         <option value="nav">nav</option>
+        <option value="perspective">perspective（透视线）</option>
         <option value="json">原始 JSON</option>
       </select>
       <button id="btn-copy" class="primary">复制</button>
@@ -114,13 +165,42 @@
  *  只需除以画布尺寸即可，不需要那个 0.8。
  * ────────────────────────────────────────────────────────────────────────── */
 const DW = 2560, DH = 1440;
+// 等深线默认三条：t=0 最远、t=.5 中间、t=1 最近；y 是设计空间里的画面高度。
+const defaultPerspective = () => ({
+  vanish: [DW * .5, DH * .2],
+  near: [[DW * .05, DH], [DW * .95, DH]]
+});
+// 旧版三条水平等深线也能读进来：最远那条变消失点，最近那条变底边两端。
+const perspectivePoints = () => [S.perspective.vanish, ...S.perspective.near];
+function toEditorPerspective(p) {
+  if (p && Array.isArray(p.vanish) && Array.isArray(p.near) && p.near.length === 2) {
+    // localStorage 里存的可能是设计空间像素（旧版），也可能是导出用的 UV；别把像素再乘一遍画布。
+    // 不能用「是否 >1」判断：透视点允许拖到画布外，UV 本来就会是 1.32 / -0.275 这种值，
+    // 会被当成像素而不再乘画布，透视点全挤到左上角。UV 限位是 ±2~3，像素至少几十，
+    // 所以用「绝对值是否 >4」区分：超出 UV 范围的一定是像素。
+    const pixels = p.vanish.some(v => Math.abs(v) > 4) || p.near.some(q => q.some(v => Math.abs(v) > 4));
+    const sx = pixels ? 1 : DW, sy = pixels ? 1 : DH;
+    return { vanish: [p.vanish[0] * sx, p.vanish[1] * sy],
+             near: p.near.map(([x, y]) => [x * sx, y * sy]) };
+  }
+  if (p && Array.isArray(p.lines) && p.lines.length >= 2) {
+    const far = p.lines.reduce((a, b) => a.y < b.y ? a : b);
+    const near = p.lines.reduce((a, b) => a.y > b.y ? a : b);
+    return { vanish: [DW * .5, far.y * DH], near: [[DW * .05, near.y * DH], [DW * .95, near.y * DH]] };
+  }
+  return defaultPerspective();
+}
 
-/* 直接从运行时读 core.js 的 POND_MAPS.dragon（UV → 设计空间），保证标注器与游戏用的是同一份地图。
+let SCENE = new URLSearchParams(location.search).get('scene') || 'dragon';
+if (!['dragon','xian'].includes(SCENE)) SCENE = 'dragon';
+document.getElementById('title').textContent = (SCENE === 'xian' ? '仙' : '龙门') + '标注器';
+
+/* 直接从运行时读 core.js 的 POND_MAPS[scene]（UV → 设计空间），保证标注器与游戏用的是同一份地图。
    core.js 用 <script> 引入后会把 API 挂到 window.PondCore 上。 */
 function fromCore() {
   const c = (typeof window !== 'undefined') && window.PondCore;
-  if (!c || !c.POND_MAPS || !c.POND_MAPS.dragon) return null;
-  const m = c.POND_MAPS.dragon;
+  if (!c || !c.POND_MAPS || !c.POND_MAPS[SCENE]) return null;
+  const m = c.POND_MAPS[SCENE];
   const conv = poly => poly.map(([u, v]) => [Math.round(u * DW), Math.round(v * DH)]);
   // 新格式：每片瀑布一个 poly + 一个 dir:[尾UV, 头UV]（箭头指向上游）。
   // 兼容上一版只有 dir:'up'/'down' 的数据，按画布上下方向补一个箭头。
@@ -142,7 +222,8 @@ function fromCore() {
     nav: m.nav
       ? { points: m.nav.points.map(([u, v]) => [Math.round(u * DW), Math.round(v * DH)]),
           edges: m.nav.edges.map(([a, b]) => [a, b]) }
-      : { points: [], edges: [] }
+      : { points: [], edges: [] },
+    perspective: toEditorPerspective(m.perspective)
   };
 }
 
@@ -173,7 +254,8 @@ const FALLBACK = {
       [6,7],[7,8],[8,9],[9,10],[10,11],[11,12],[12,13],[13,14],
       [14,15],[15,16],[16,17],[17,18],[18,19],[19,20],[20,21],[21,22],[22,23],[23,0]
     ]
-  }
+  },
+  perspective: defaultPerspective()
 };
 
 /* 图层配色：水道=蓝，遮挡=红，石头=紫，导航=黄，瀑布区域=橙，上行方向=青
@@ -185,23 +267,46 @@ const LAYERS = {
   occluders: { name:'遮挡', stroke:'#ff5757', fill:'rgba(255,87,87,.20)',   poly:true  },
   waterfall: { name:'瀑布区域', stroke:'#fb923c', fill:'rgba(251,146,60,.22)', poly:true },
   flowDir:   { name:'上行方向', stroke:'#2dd4bf', fill:'rgba(45,212,191,0)',  poly:true, arrow:true },
-  nav:       { name:'导航', stroke:'#facc15', fill:'rgba(250,204,21,.0)',   poly:false }
+  nav:       { name:'导航', stroke:'#facc15', fill:'rgba(250,204,21,.0)',   poly:false },
+  perspective:{ name:'透视', stroke:'#f0abfc', fill:'rgba(240,171,252,0)',  poly:false, lines:true }
 };
-const ORDER = ['waters','rocks','occluders','waterfall','flowDir','nav'];
-const STORE_KEY = 'dragon-annotation-v3';
+const ORDER = ['waters','rocks','occluders','waterfall','flowDir','nav','perspective'];
+// 场景标注已由用户导出并写回 core.js；换一个缓存版本，避免旧 localStorage 把新标注盖掉。
+// v7/v4：仙池 occluders/透视/近端增益更新为最新导出值。
+const storeKey = scene => `${scene}-annotation-${scene === 'xian' ? 'v8' : 'v4'}`;
+let STORE_KEY = storeKey(SCENE);
 
 const clone = o => JSON.parse(JSON.stringify(o));
 const clamp = (v,a,b) => v<a?a:v>b?b:v;
+// 透视控制点允许拖到画布之外（消失点常在画面外）；其他图层仍严格留在画布内。
+const PB = (window.PondCore && window.PondCore.PERSP_BOUND) || { min: 0, max: 1 };
+const perspX = v => clamp(v, PB.min * DW, PB.max * DW);
+const perspY = v => clamp(v, PB.min * DH, PB.max * DH);
+const isPerspNode = s => !!(s && s.kind === 'pnode');
+// 近端鱼放大增益：与运行时 scene.js 的 NEAR_GAIN 保持一致（仙 .40，其余 .52）。
+const NEAR_GAIN_DEFAULT = { xian: .40 };
+const nearGainDefault = () => NEAR_GAIN_DEFAULT[SCENE] || .52;
+// 远端鱼大小基准：与运行时 scene.js 的 FAR_SCALE 保持一致（仙 .40，默认 .70）。
+const FAR_SCALE_DEFAULT = { xian: .40 };
+const farScaleDefault = () => FAR_SCALE_DEFAULT[SCENE] || .70;
+// 正片叠底融合：与运行时 gl.js 的 BLEND_DEFAULT / NEAR_BLEND_DEFAULT / FAR_BLEND_DEFAULT 保持一致。
+const BLEND_DEFAULT = .75, NEAR_BLEND_DEFAULT = .7, FAR_BLEND_DEFAULT = 1;
 
 /* ───────────────────────────── 状态 ───────────────────────────── */
 const S = {
   waters: [], rocks: [], occluders: [], waterfall: [], flowDir: [],
   nav: { points: [], edges: [] },
+  perspective: defaultPerspective(),
   active: 'waters',
-  show: { waters:true, rocks:true, occluders:true, waterfall:true, flowDir:true, nav:true },
+  show: { waters:true, rocks:true, occluders:true, waterfall:true, flowDir:true, nav:true, perspective:true },
   draft: null,      // { layer, pts:[] }
   sel: null,        // {kind:'vert'|'draft'|'nav'|'poly', ...}
-  bedOpacity: .8
+  bedOpacity: .8,
+  nearGain: nearGainDefault(),
+  farScale: farScaleDefault(),
+  blendK: BLEND_DEFAULT,
+  blendNear: NEAR_BLEND_DEFAULT,
+  blendFar: FAR_BLEND_DEFAULT
 };
 
 let coreOk = true;
@@ -211,7 +316,10 @@ function loadInitial(useStore) {
       // 逐级迁移旧缓存：v1 无瀑布层，v2 是两片分离区域，v3 是一片区域 + 箭头。
       // 只为不丢用户已经画好的水域/石头/遮挡/导航。
       let o = null;
-      for (const key of [STORE_KEY, 'dragon-annotation-v2', 'dragon-annotation-v1']) {
+      // 仙场景只认新缓存，旧版本不再迁移；龙门仍逐级迁移，保住之前画好的标注。
+      const keys = SCENE === 'xian' ? [STORE_KEY]
+        : [STORE_KEY, `${SCENE}-annotation-v2`, `${SCENE}-annotation-v1`];
+      for (const key of keys) {
         const raw = localStorage.getItem(key);
         if (!raw) continue;
         try { o = JSON.parse(raw); } catch (err) { continue; }
@@ -221,6 +329,12 @@ function loadInitial(useStore) {
       if (o) {
         S.waters = o.waters; S.rocks = o.rocks; S.occluders = o.occluders;
         S.nav = { points: o.nav.points || [], edges: o.nav.edges || [] };
+        S.perspective = toEditorPerspective(o.perspective);
+        S.nearGain = Number.isFinite(o.nearGain) ? clamp(o.nearGain, .2, .52) : nearGainDefault();
+        S.farScale = Number.isFinite(o.farScale) ? clamp(o.farScale, .3, .7) : farScaleDefault();
+        S.blendK = Number.isFinite(o.blendK) ? clamp(o.blendK, 0, 1) : BLEND_DEFAULT;
+        S.blendNear = Number.isFinite(o.blendNear) ? clamp(o.blendNear, 0, 1) : NEAR_BLEND_DEFAULT;
+        S.blendFar = Number.isFinite(o.blendFar) ? clamp(o.blendFar, 0, 1) : FAR_BLEND_DEFAULT;
         if (o.waterfall && o.flowDir) {
           S.waterfall = o.waterfall; S.flowDir = o.flowDir;
         } else {
@@ -244,6 +358,12 @@ function loadInitial(useStore) {
   S.waters = clone(use.waters); S.rocks = clone(use.rocks);
   S.occluders = clone(use.occluders); S.nav = clone(use.nav);
   S.waterfall = clone(use.waterfall || []); S.flowDir = clone(use.flowDir || []);
+  S.perspective = toEditorPerspective(use.perspective);
+  S.nearGain = nearGainDefault();
+  S.farScale = farScaleDefault();
+  S.blendK = BLEND_DEFAULT;
+  S.blendNear = NEAR_BLEND_DEFAULT;
+  S.blendFar = FAR_BLEND_DEFAULT;
   return false;
 }
 
@@ -251,7 +371,8 @@ function loadInitial(useStore) {
 const hist = { undo: [], redo: [] };
 const snap = () => JSON.stringify({
   waters:S.waters, rocks:S.rocks, occluders:S.occluders,
-  waterfall:S.waterfall, flowDir:S.flowDir, nav:S.nav, draft:S.draft
+  waterfall:S.waterfall, flowDir:S.flowDir, nav:S.nav,
+  perspective:S.perspective, draft:S.draft
 });
 function pushHist() {
   hist.undo.push(snap());
@@ -263,7 +384,9 @@ function restore(str) {
   const o = JSON.parse(str);
   S.waters = o.waters; S.rocks = o.rocks; S.occluders = o.occluders;
   S.waterfall = o.waterfall || []; S.flowDir = o.flowDir || [];
-  S.nav = o.nav; S.draft = o.draft || null;
+  S.nav = o.nav;
+  S.perspective = toEditorPerspective(o.perspective);
+  S.draft = o.draft || null;
   if (S.sel && !selValid(S.sel)) S.sel = null;
   dirty = true; syncUI();
 }
@@ -276,6 +399,7 @@ function selValid(s) {
   if (s.kind === 'draft')  return !!(S.draft && S.draft.pts[s.index]);
   if (s.kind === 'vert')   { const p = S[s.layer] && S[s.layer][s.poly]; return !!(p && p[s.index]); }
   if (s.kind === 'poly')   return !!(S[s.layer] && S[s.layer][s.poly]);
+  if (s.kind === 'pnode')  return !!perspectivePoints()[s.index];
   return false;
 }
 
@@ -287,7 +411,8 @@ function save() {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
         waters:S.waters, rocks:S.rocks, occluders:S.occluders,
-        waterfall:S.waterfall, flowDir:S.flowDir, nav:S.nav
+        waterfall:S.waterfall, flowDir:S.flowDir, nav:S.nav, perspective:S.perspective,
+        nearGain:S.nearGain, farScale:S.farScale, blendK:S.blendK, blendNear:S.blendNear, blendFar:S.blendFar
       }));
     } catch (err) { /* 配额满了就算了 */ }
   }, 400);
@@ -351,6 +476,16 @@ function pickPoint(x, y) {
   };
   if (S.active === 'nav') {
     scan(S.nav.points, i => ({ kind:'nav', index:i }));
+    return best;
+  }
+  if (S.active === 'perspective') {
+    // 三个控制点：交汇的消失点 + 两条斜线的近端。
+    const R = 16 / view.k;
+    let bd = R;
+    perspectivePoints().forEach((p, i) => {
+      const d = Math.hypot(p[0] - x, p[1] - y);
+      if (d < bd) { bd = d; best = { kind:'pnode', index:i }; }
+    });
     return best;
   }
   const polys = S[S.active] || [];
@@ -420,6 +555,7 @@ function getPoint(s) {
   if (s.kind === 'nav')   return S.nav.points[s.index];
   if (s.kind === 'draft') return S.draft ? S.draft.pts[s.index] : null;
   if (s.kind === 'vert')  { const p = S[s.layer] && S[s.layer][s.poly]; return p ? p[s.index] : null; }
+  if (s.kind === 'pnode') return perspectivePoints()[s.index] || null;
   return null;
 }
 
@@ -505,13 +641,15 @@ function nudge(dx, dy) {
   nudge.t = now;
   // 选中整体时用方向键微调整个多边形，和鼠标整体拖动一致。
   if (pts) for (const q of pts) { q[0] = clamp(q[0] + dx, 0, DW); q[1] = clamp(q[1] + dy, 0, DH); }
+  else if (isPerspNode(s)) { p[0] = perspX(p[0] + dx); p[1] = perspY(p[1] + dy); }
   else { p[0] = clamp(p[0] + dx, 0, DW); p[1] = clamp(p[1] + dy, 0, DH); }
   dirty = true; syncUI(); save();
 }
 
 /* ───────────────────────────── 绘制 ───────────────────────────── */
 const img = new Image();
-img.src = 'assets/pond-dragon-runtime.png';
+function bedPath() { return `assets/pond-${SCENE}-runtime.png`; }
+img.src = bedPath();
 img.onload = () => { dirty = true; };
 img.onerror = () => { imgBroken = true; dirty = true; };
 let imgBroken = false;
@@ -604,6 +742,112 @@ function drawNav(active, k) {
   ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
 }
 
+// 示意鱼 / 波纹用和运行时完全相同的换算，拖线时左看数字、右看效果。
+const surfaceView = t => window.PondCore ? window.PondCore.surfaceView(t) : { k:.74 + .48 * t, squash:.46 + .26 * t * t };
+const creatureView = (t, gain = .52, far = .70) => window.PondCore ? window.PondCore.creatureView(t, gain, far) : { k:.70 + gain * t + (far - .70) * (1 - t), squash:.78 + .22 * t };
+// 把当前等深线发给嵌入式游戏预览，鱼、食物、涟漪的远近缩放下一帧就会更新。
+function sendPreview() {
+  const box = document.getElementById('preview');
+  if (!box || box.style.display === 'none') return;
+  const pv = document.getElementById('pv');
+  if (!pv || !pv.contentWindow) return;
+  try {
+    pv.contentWindow.postMessage({
+      type: 'pond-perspective-preview', season: SCENE,
+      perspective: {
+        vanish: [S.perspective.vanish[0] / DW, S.perspective.vanish[1] / DH],
+        near: S.perspective.near.map(([x, y]) => [x / DW, y / DH])
+      },
+      nearGain: S.nearGain,
+      farScale: S.farScale,
+      blendK: S.blendK,
+      blendNear: S.blendNear,
+      blendFar: S.blendFar
+    }, '*');
+  } catch (err) { /* 预览还在加载 */ }
+}
+
+// 透视线：两条斜线在消失点交汇。离消失点越远越近，和运行时 depthAt 完全同一套换算。
+function perspColor(t) {
+  const stops = [[56,189,248],[244,114,182],[251,146,60]];
+  const f = clamp(t, 0, 1) * 2, i = Math.min(1, Math.floor(f)), k = f - i;
+  const a = stops[i], b = stops[i + 1];
+  return `rgb(${a.map((v, j) => Math.round(v + (b[j] - v) * k)).join(',')})`;
+}
+function editorDepth(x, y) {
+  const p = S.perspective, vx = p.vanish[0] / DW, vy = p.vanish[1] / DH;
+  const my = (p.near[0][1] + p.near[1][1]) / 2 / DH;
+  const dx = Math.abs(x / DW - vx) * .15, dy = Math.abs(y / DH - vy);
+  return clamp(Math.hypot(dx, dy) / (Math.abs(my - vy) || 1), 0, 1);
+}
+function drawPerspective(active, k) {
+  const p = S.perspective, [vx, vy] = p.vanish;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+  ctx.font = `${12 / k}px ui-monospace,Menlo,monospace`;
+  // 两条斜线
+  for (let i = 0; i < 2; i++) {
+    const [nx, ny] = p.near[i];
+    const on = active && S.sel && S.sel.kind === 'pnode' && S.sel.index === i + 1;
+    ctx.globalAlpha = active ? 1 : .85;
+    ctx.strokeStyle = i ? '#fb923c' : '#38bdf8';
+    ctx.lineWidth = (on ? 3 : active ? 2 : 1.4) / k;
+    if (!active) ctx.setLineDash([10 / k, 7 / k]);
+    ctx.beginPath(); ctx.moveTo(vx, vy); ctx.lineTo(nx, ny); ctx.stroke();
+    ctx.setLineDash([]);
+    // 沿线放几条示意鱼：头朝消失点收窄、尾在近处张开，直接看出透视形变。
+    const angle = Math.atan2(ny - vy, nx - vx);
+    for (const f of [.32, .62, .92]) {
+      const x = vx + (nx - vx) * f, y = vy + (ny - vy) * f, t = editorDepth(x, y);
+      const cv = creatureView(t, S.nearGain, S.farScale), L = 58 * cv.k, hw = 6 * cv.k, tw = 16 * cv.k;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(angle); ctx.globalAlpha = active ? .85 : .5;
+      ctx.fillStyle = perspColor(t);
+      // 头窄尾宽的锥形身体：这就是鱼身逐段按到消失点距离缩放后的样子。
+      ctx.beginPath();
+      ctx.moveTo(-L / 2, 0);
+      ctx.quadraticCurveTo(0, -hw, L / 2, -tw);
+      ctx.lineTo(L / 2, tw);
+      ctx.quadraticCurveTo(0, hw, -L / 2, 0);
+      ctx.fill();
+      ctx.beginPath(); ctx.moveTo(L / 2, -tw); ctx.lineTo(L / 2 + L * .3, -tw * 1.3);
+      ctx.lineTo(L / 2 + L * .3, tw * 1.3); ctx.lineTo(L / 2, tw); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+  }
+  // 两线之间的涟漪
+  for (const f of [.45, .8]) {
+    const lx = vx + (p.near[0][0] - vx) * f, rx = vx + (p.near[1][0] - vx) * f;
+    const y = vy + ((p.near[0][1] + p.near[1][1]) / 2 - vy) * f, t = editorDepth((lx + rx) / 2, y);
+    const sv = surfaceView(t);
+    ctx.save(); ctx.translate((lx + rx) / 2, y); ctx.globalAlpha = active ? .8 : .45;
+    ctx.strokeStyle = perspColor(t); ctx.lineWidth = 1.8 / k;
+    ctx.beginPath(); ctx.ellipse(0, 0, 30 * sv.k, 30 * sv.k * sv.squash, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  // 三个控制点：消失点（白）+ 两条近端
+  const pts = perspectivePoints();
+  ctx.globalAlpha = 1;
+  pts.forEach((pt, i) => {
+    const on = active && S.sel && S.sel.kind === 'pnode' && S.sel.index === i;
+    ctx.beginPath(); ctx.arc(pt[0], pt[1], (i ? 9 : 12) / k, 0, Math.PI * 2);
+    ctx.fillStyle = i ? (i === 1 ? '#38bdf8' : '#fb923c') : '#fff'; ctx.fill();
+    ctx.strokeStyle = on ? '#f0abfc' : '#0b0e12'; ctx.lineWidth = 3 / k; ctx.stroke();
+    if (!i) {
+      ctx.strokeStyle = '#f0abfc'; ctx.lineWidth = 2 / k;
+      ctx.beginPath();
+      ctx.moveTo(pt[0] - 16 / k, pt[1]); ctx.lineTo(pt[0] + 16 / k, pt[1]);
+      ctx.moveTo(pt[0], pt[1] - 16 / k); ctx.lineTo(pt[0], pt[1] + 16 / k);
+      ctx.stroke();
+    }
+  });
+  ctx.globalAlpha = active ? 1 : .6;
+  ctx.fillStyle = '#fff';
+  ctx.fillText('消失点 t=0', vx + 12 / k, vy - 10 / k);
+  ctx.fillStyle = '#38bdf8'; ctx.fillText('t=1', p.near[0][0] + 12 / k, p.near[0][1] - 8 / k);
+  ctx.fillStyle = '#fb923c'; ctx.fillText('t=1', p.near[1][0] - 42 / k, p.near[1][1] - 8 / k);
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+}
+
 function draw() {
   const k = view.k, dpr = window.devicePixelRatio || 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -631,6 +875,7 @@ function draw() {
     if (!S.show[lay]) continue;
     const on = lay === S.active, cfg = LAYERS[lay];
     if (lay === 'nav') { drawNav(on, k); continue; }
+    if (lay === 'perspective') { drawPerspective(on, k); continue; }
     const polys = S[lay];
     for (let i = 0; i < polys.length; i++) {
       drawPoly(polys[i], cfg, on, false, k, i);
@@ -662,7 +907,7 @@ function draw() {
     ctx.fillStyle = 'rgba(190,205,225,.7)';
     ctx.font = '13px -apple-system,"PingFang SC",sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(imgBroken ? '底图 assets/pond-dragon-runtime.png 加载失败（多边形仍可编辑）'
+    ctx.fillText(imgBroken ? `底图 ${bedPath()} 加载失败（多边形仍可编辑）`
                            : '底图加载中…（多边形已经在了，可以直接开始标注）', CSSW / 2, CSSH / 2);
     ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
   }
@@ -765,8 +1010,13 @@ cv.addEventListener('pointermove', e => {
         else nx = drag.orig[0];
       }
       const p = getPoint(drag.sel);
-      if (p) { p[0] = clamp(Math.round(nx), 0, DW); p[1] = clamp(Math.round(ny), 0, DH); }
+      // 透视点可在画布外；其余点仍夹在设计空间内。
+      if (p) {
+        if (isPerspNode(drag.sel)) { p[0] = perspX(nx); p[1] = perspY(ny); }
+        else { p[0] = clamp(Math.round(nx), 0, DW); p[1] = clamp(Math.round(ny), 0, DH); }
+      }
     }
+    if (S.active === 'perspective') sendPreview();
     dirty = true; syncStatus(x, y); return;
   }
   dirty = true; syncStatus(x, y);
@@ -875,24 +1125,38 @@ function blockNav() {
          rows.join(',\n') + '\n        ]\n      },';
 }
 
+// 等深线导出成 UV（y / 画布高度），可直接替换 core.js 里该场景 map 的 perspective 字段。
+function blockPerspective() {
+  const p = S.perspective, uv = ([x, y]) => [+(x / DW).toFixed(5), +(y / DH).toFixed(5)];
+  const [vx, vy] = uv(p.vanish), near = p.near.map(uv);
+  return `      perspective: {
+        vanish: [${vx}, ${vy}],
+        near: [[${near[0][0]}, ${near[0][1]}], [${near[1][0]}, ${near[1][1]}]]
+      },
+      // 写回才会永久生效：scene.js 的 NEAR_GAIN.${SCENE} = ${S.nearGain.toFixed(2)}、FAR_SCALE.${SCENE} = ${S.farScale.toFixed(2)}；
+      // gl.js 的 BLEND_DEFAULT = ${S.blendK.toFixed(2)}（叠底强度）、NEAR_BLEND_DEFAULT = ${S.blendNear.toFixed(2)}（近水基底）、FAR_BLEND_DEFAULT = ${S.blendFar.toFixed(2)}（远水基底）`;
+}
+
 function buildOut(kind) {
   if (kind === 'waters')    return blockWaters();
   if (kind === 'rocks')     return blockRocks();
   if (kind === 'occluders') return blockOcc();
   if (kind === 'waterfall' || kind === 'flowDir') return blockFlow();
   if (kind === 'nav')       return blockNav();
+  if (kind === 'perspective') return blockPerspective();
   if (kind === 'json')      return JSON.stringify({
     waters:S.waters, rocks:S.rocks, occluders:S.occluders,
-    waterfall:S.waterfall, flowDir:S.flowDir, nav:S.nav
+    waterfall:S.waterfall, flowDir:S.flowDir, nav:S.nav, perspective:S.perspective
   }, null, 1);
   const flow = blockFlow();
   return [
-    '      // 由标注器导出，可直接替换 core.js 中 dragon 的 map 字面量',
+    `      // 由标注器导出，可直接替换 core.js 中 ${SCENE === 'xian' ? 'xian' : 'dragon'} 的 map 字面量`,
     blockWaters(),
     blockRocks(),
     blockNav(),
     blockOcc(),
-    ...(flow ? [flow] : [])
+    ...(flow ? [flow] : []),
+    blockPerspective()
   ].join('\n');
 }
 
@@ -910,6 +1174,11 @@ function refreshOut() {
   S.nav.edges.forEach(([a, b]) => {
     if (!S.nav.points[a] || !S.nav.points[b]) bad.push(`导航边 [${a},${b}] 指向不存在的点`);
   });
+  const pv = S.perspective;
+  if (Math.hypot(pv.near[0][0] - pv.near[1][0], pv.near[0][1] - pv.near[1][1]) < 20)
+    bad.push('透视线的两个近端点太近，画面会没有远近差');
+  if (pv.vanish[1] >= Math.min(pv.near[0][1], pv.near[1][1]))
+    bad.push('消失点应在两个近端点的上方');
   document.getElementById('note').innerHTML = bad.length
     ? `<span class="warn">⚠ ${bad.length} 处问题：${bad.slice(0, 3).join('；')}${bad.length > 3 ? ' …' : ''}</span>`
     : '';
@@ -950,6 +1219,7 @@ function syncStatus(x, y) {
     if (s.kind === 'vert')  selTxt = `${LAYERS[s.layer].name} #${s.poly} 顶点 ${s.index}`;
     if (s.kind === 'draft') selTxt = `草稿 顶点 ${s.index}`;
     if (s.kind === 'poly')  selTxt = `${LAYERS[s.layer].name} #${s.poly}`;
+    if (s.kind === 'pnode') selTxt = s.index === 0 ? '消失点 · t=0（最远）' : `近端 ${s.index === 1 ? '左' : '右'} · t=1`;
   }
   el.innerHTML = `${st}<br>选中：${selTxt}`;
 }
@@ -958,28 +1228,43 @@ function syncUI() {
   for (const lay of ORDER) {
     const tab = tabsEl.querySelector(`[data-layer="${lay}"]`);
     tab.classList.toggle('on', lay === S.active);
-    const n = lay === 'nav' ? S.nav.points.length : S[lay].length;
+    const n = lay === 'nav' ? S.nav.points.length : lay === 'perspective' ? 3 : S[lay].length;
     tab.querySelector('.n').textContent = n;
     const lb = visEl.querySelector(`[data-vis="${lay}"]`);
     lb.checked = S.show[lay];
     lb.closest('label').querySelector('.n').textContent =
       lay === 'nav' ? `${S.nav.points.length} 点 / ${S.nav.edges.length} 边` : n;
   }
-  const isNav = S.active === 'nav';
-  document.getElementById('btn-new').disabled = isNav;
+  const isNav = S.active === 'nav', isPersp = S.active === 'perspective';
+  document.getElementById('btn-new').disabled = isNav || isPersp;
+  document.getElementById('btn-new').textContent = '新建多边形';
   document.getElementById('btn-close').disabled = !S.draft;
   document.getElementById('btn-del').disabled = !selValid(S.sel);
   document.getElementById('btn-undo').disabled = !hist.undo.length;
   document.getElementById('btn-redo').disabled = !hist.redo.length;
   document.getElementById('hint').textContent = isNav
     ? '点空白加导航点 · 拖动点移动 · 选中一点后 Shift+点另一点=连边/断边 · 双击边删除'
-    : S.active === 'flowDir'
-      ? '先点箭头起点，再点终点（Enter 闭合）· 箭头指向上游 · 拖端点调整方向'
-      : S.active === 'waterfall'
-        ? '画一片闭合区域圈住瀑布水域 · 点内部=整体拖动 · 拖顶点=单点调整 · 再用「上行方向」层画箭头'
-        : '点内部=整体拖动 · 拖顶点=单点调整 · 双击边上插点 · 方向键微调（Shift ×10）';
+    : isPersp
+      ? '拖上方白点（消失点）或下方两个彩色点（近端）收放透视 · 方向键微调（Shift ×10）· 右侧实时预览鱼和涟漪'
+      : S.active === 'flowDir'
+        ? '先点箭头起点，再点终点（Enter 闭合）· 箭头指向上游 · 拖端点调整方向'
+        : S.active === 'waterfall'
+          ? '画一片闭合区域圈住瀑布水域 · 点内部=整体拖动 · 拖顶点=单点调整 · 再用「上行方向」层画箭头'
+          : '点内部=整体拖动 · 拖顶点=单点调整 · 双击边上插点 · 方向键微调（Shift ×10）';
+  document.getElementById('persp-edit').style.display = isPersp ? '' : 'none';
+  const ng = document.getElementById('near-gain');
+  if (ng) { ng.value = S.nearGain; document.getElementById('near-gain-v').textContent = Number(S.nearGain).toFixed(2); }
+  const fs = document.getElementById('far-scale');
+  if (fs) { fs.value = S.farScale; document.getElementById('far-scale-v').textContent = Number(S.farScale).toFixed(2); }
+  const bk = document.getElementById('blend-k');
+  if (bk) { bk.value = S.blendK; document.getElementById('blend-k-v').textContent = Number(S.blendK).toFixed(2); }
+  const bn = document.getElementById('blend-near');
+  if (bn) { bn.value = S.blendNear; document.getElementById('blend-near-v').textContent = Number(S.blendNear).toFixed(2); }
+  const bf = document.getElementById('blend-far');
+  if (bf) { bf.value = S.blendFar; document.getElementById('blend-far-v').textContent = Number(S.blendFar).toFixed(2); }
   syncStatus();
   refreshOut();
+  sendPreview();
 }
 
 /* ───────────────────────────── 按钮 ───────────────────────────── */
@@ -1000,7 +1285,8 @@ document.getElementById('btn-clear').onclick = () => {
   const isNav = S.active === 'nav';
   if (!confirm(`清空「${LAYERS[S.active].name}」这一层？可以用 Ctrl+Z 撤销。`)) return;
   pushHist();
-  if (isNav) { S.nav.points = []; S.nav.edges = []; }
+  if (S.active === 'perspective') S.perspective = defaultPerspective();
+  else if (isNav) { S.nav.points = []; S.nav.edges = []; }
   else S[S.active] = [];
   S.sel = null; S.draft = null;
   dirty = true; syncUI();
@@ -1013,6 +1299,7 @@ document.getElementById('btn-reset').onclick = () => {
   S.waters = clone(src.waters); S.rocks = clone(src.rocks);
   S.occluders = clone(src.occluders); S.nav = clone(src.nav);
   S.waterfall = clone(src.waterfall || []); S.flowDir = clone(src.flowDir || []);
+  S.perspective = toEditorPerspective(src.perspective);
   S.sel = null; S.draft = null;
   dirty = true; syncUI(); save();
 };
@@ -1033,10 +1320,87 @@ document.getElementById('btn-copy').onclick = () => {
   }
 };
 
+// 预览窗：标题栏拖动定位，右下角由 CSS resize 缩放。
+(() => {
+  const box = document.getElementById('preview'), head = document.getElementById('pv-head');
+  let d = null;
+  head.addEventListener('pointerdown', e => {
+    if (e.target.id === 'pv-close') return;
+    const br = box.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+    d = { x:e.clientX, y:e.clientY, left:br.left - sr.left, top:br.top - sr.top };
+    head.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  head.addEventListener('pointermove', e => {
+    if (!d) return;
+    const sr = stage.getBoundingClientRect();
+    box.style.left = clamp(d.left + e.clientX - d.x, 0, Math.max(0, sr.width - 100)) + 'px';
+    box.style.top = clamp(d.top + e.clientY - d.y, 0, Math.max(0, sr.height - 30)) + 'px';
+    box.style.right = 'auto'; box.style.bottom = 'auto';
+  });
+  for (const type of ['pointerup', 'pointercancel']) head.addEventListener(type, () => { d = null; });
+  document.getElementById('pv-close').onclick = () => { box.style.display = 'none'; };
+})();
+
+document.getElementById('btn-preview').onclick = () => {
+  const box = document.getElementById('preview'), pv = document.getElementById('pv');
+  const open = box.style.display === 'none';
+  box.style.display = open ? '' : 'none';
+  if (!open) return;
+  const url = `index.html?season=${SCENE}`;
+  if (pv.getAttribute('src') !== url) pv.setAttribute('src', url);
+  // iframe 加载完才会接收消息，多补几次保证生效。
+  setTimeout(sendPreview, 600);
+  setTimeout(sendPreview, 1800);
+  setTimeout(sendPreview, 4000);
+};
+
 document.getElementById('bedop').oninput = e => {
   S.bedOpacity = e.target.value / 100;
   document.getElementById('bedopv').textContent = e.target.value + '%';
   dirty = true;
+};
+
+document.getElementById('near-gain').oninput = e => {
+  S.nearGain = clamp(Number(e.target.value) || .52, .2, .52);
+  document.getElementById('near-gain-v').textContent = S.nearGain.toFixed(2);
+  dirty = true; save(); sendPreview();
+};
+
+document.getElementById('far-scale').oninput = e => {
+  S.farScale = clamp(Number(e.target.value) || .70, .3, .7);
+  document.getElementById('far-scale-v').textContent = S.farScale.toFixed(2);
+  dirty = true; save(); sendPreview();
+};
+
+document.getElementById('blend-k').oninput = e => {
+  S.blendK = clamp(Number(e.target.value), 0, 1);
+  document.getElementById('blend-k-v').textContent = S.blendK.toFixed(2);
+  dirty = true; save(); sendPreview();
+};
+
+document.getElementById('blend-near').oninput = e => {
+  S.blendNear = clamp(Number(e.target.value), 0, 1);
+  document.getElementById('blend-near-v').textContent = S.blendNear.toFixed(2);
+  dirty = true; save(); sendPreview();
+};
+
+document.getElementById('blend-far').oninput = e => {
+  S.blendFar = clamp(Number(e.target.value), 0, 1);
+  document.getElementById('blend-far-v').textContent = S.blendFar.toFixed(2);
+  dirty = true; save(); sendPreview();
+};
+
+const sceneSelect = document.getElementById('scene');
+sceneSelect.value = SCENE;
+sceneSelect.onchange = e => {
+  SCENE = e.target.value;
+  STORE_KEY = storeKey(SCENE);
+  document.getElementById('title').textContent = (SCENE === 'xian' ? '仙' : '龙门') + '标注器';
+  imgBroken = false; img.src = bedPath();
+  loadInitial(true);
+  hist.undo.length = 0; hist.redo.length = 0;
+  dirty = true; fitView(); syncUI();
 };
 
 /* ───────────────────────────── 启动 ───────────────────────────── */
@@ -1053,6 +1417,11 @@ if (restored) {
 
 new ResizeObserver(() => { resize(); }).observe(stage);
 window.addEventListener('resize', () => { resize(); });
+const params = new URLSearchParams(location.search);
+if (params.get('layer') && LAYERS[params.get('layer')]) {
+  S.active = params.get('layer'); syncUI();
+}
+if (params.get('preview') === '1') document.getElementById('btn-preview').click();
 loop();
 })();
 </script>

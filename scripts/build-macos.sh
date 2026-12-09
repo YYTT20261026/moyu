@@ -30,10 +30,13 @@ for f in index.html app.js core.js art.js gl.js scene.js audio.js style.css; do
   cp "$ROOT/$f" "$CONTENTS/Resources/$f"
 done
 cp "$ROOT"/assets/pond*runtime.png "$ROOT"/assets/pond-*-thumb.jpg "$ROOT/assets/pond-data.js" "$ROOT/assets/pond-bed.js" "$ROOT/assets/audio-data.js" "$ROOT/assets/lotus-original.png" "$ROOT/assets/drifting-flora.png" "$ROOT/assets/drifting-flora.json" "$ROOT/assets/favicon.svg" "$ROOT/assets"/fall*.png "$CONTENTS/Resources/assets/"
-# The Dragon Gate scene plays this clip as the pond bed; without it the desktop app shows a frozen waterfall.
+# The Dragon Gate and Xian scenes play these clips as the pond bed; without them the desktop app shows a frozen scene.
 # file:// treats the local mp4 as cross-origin, so the app also carries a same-origin data URL copy.
 cp "$ROOT/assets/dragon-scene.mp4" "$CONTENTS/Resources/assets/"
 cp "$ROOT/assets/dragon-video.js" "$CONTENTS/Resources/assets/"
+# Xian is the default scene — its clip and embedded copy must ship with the app too.
+cp "$ROOT/assets/xian-scene.mp4" "$CONTENTS/Resources/assets/"
+cp "$ROOT/assets/xian-video.js" "$CONTENTS/Resources/assets/"
 # Only the attribution: the recordings themselves are embedded in audio-data.js.
 mkdir -p "$CONTENTS/Resources/assets/audio"
 cp "$ROOT/assets/audio/SOURCES.md" "$CONTENTS/Resources/assets/audio/"

@@ -20,6 +20,7 @@ SOURCES = {
     "autumn": ("pond-autumn-runtime.png", "pond-autumn-thumb.jpg"),
     "winter": ("pond-winter-runtime.png", "pond-winter-thumb.jpg"),
     "dragon": ("pond-dragon-runtime.png", "pond-dragon-thumb.jpg"),
+    "xian": ("pond-xian-runtime.png", "pond-xian-thumb.jpg"),
 }
 BED = (3840, 2160)
 THUMB = (320, 180)

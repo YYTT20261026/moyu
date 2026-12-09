@@ -1,13 +1,39 @@
 // Everything alive in the pond besides the simulation: koi drawing, turtles, frogs, butterflies, petals, weather.
 (function (root) {
   'use strict';
-  const { PALETTES, fishPalette, BODY, POND_MAPS, PondHabitat, clamp, wrap, fishPose, updateSpine, randomSeed, surfaceView, creatureView } = root.PondCore;
+  const { PALETTES, fishPalette, BODY, POND_MAPS, PondHabitat, clamp, wrap, fishPose, updateSpine, randomSeed, surfaceView, creatureView, depthAt } = root.PondCore;
   const { halfWidth, girthOf } = root.PondArt;
   const TAU = Math.PI * 2;
+  // 仙池的远近缩放：近端增益与远端基准都由标注器实时调出，写回这里才永久生效。
+  const XIAN_NEAR_GAIN = .40;
+  // 远端基准再压小，让瀑布前远水区的鱼明显更小、退进水里；近端增益不变，近处的鱼大小照旧。
+  const XIAN_FAR_SCALE = .28;
+  // 每个场景的默认近端增益 / 远端基准；标注器可通过预览消息覆盖实例上的值。
+  const NEAR_GAIN = { xian: XIAN_NEAR_GAIN };
+  const FAR_SCALE = { xian: XIAN_FAR_SCALE };
   // The moon takes this long to clear the bank at either end of the night, so it appears and
   // disappears by degrees around sunset and sunrise instead of snapping on and off.
   const MOON_RISE = 20 * 60 * 1000;
   const rgb = h => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+  // 把脊骨逐点按“到消失点的距离”变形：近的一端收短、远的一端放长。
+  // pose 布局是每点 [x, y, nx, ny]；法线同时按同一比例缩放，把逐点宽度编码进去：
+  // WebGL 用 nx/ny 撑开条带，2D 从法线长度读出宽度，两边都能让横着游的鱼
+  // 靠近消失点那半边变窄、远离那半边变宽。打光用的是独立宽度参数，不受影响。
+  function warpSpineForPerspective(pose, cx, cy, vx, vy, strength = .6, widthStrength = 1) {
+    const dCenter = Math.hypot(cx - vx, cy - vy) || 1;
+    for (let i = 0; i <= BODY.segments; i++) {
+      const o = i * 4, px = pose[o], py = pose[o + 1];
+      const d = Math.hypot(px - vx, py - vy), ratio = d / dCenter;
+      const rel = clamp(1 + (ratio - 1) * strength, .5, 1.7);
+      pose[o] = cx + (px - cx) * rel;
+      pose[o + 1] = cy + (py - cy) * rel;
+      // 宽度用更强的系数：横着游的鱼主要靠这一侧的收放读出透视。
+      const wide = clamp(1 + (ratio - 1) * widthStrength, .55, 1.8);
+      pose[o + 2] *= wide;
+      pose[o + 3] *= wide;
+    }
+    return pose;
+  }
   const smoothstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   // Retain matching items in place. The update loop runs every frame, and filter() would allocate a new
   // array each time; heavy rain alone can drop dozens of ripples a second.
@@ -29,7 +55,9 @@
     winter:[[98,318,102,'r',109],[981,105,96,'r',105],[1253,105,92,'r',114],[1596,712,138,'r',102],[1123,1135,93,'r',58]],
     // The gate's stone plinths are foreground: without a floater for each of them, a koi swimming
     // behind a plinth was drawn over the rock. The dry-land mask clips each ellipse to the real stone.
-    dragon:[[1415,471,135,'r',68,0],[1605,507,62,'r',56,0]]
+    dragon:[[1415,471,135,'r',68,0],[1605,507,62,'r',56,0]],
+    // 仙 scene: only the emergent rock edges are painted above water; the bright island is a dry rock.
+    xian:[[1250,865,180,'r',68,0],[90,770,120,'r',70,0],[2440,790,130,'r',65,0]]
   };
   for(const season of ['summer','autumn','winter'])seasonalFloaters[season]=seasonalFloaters[season].map(([x,y,rx,kind,ry=rx])=>[x*1.25,y*1.25,rx*1.25,kind,ry*1.25]);
   // A small lotus patch in the lower-left water, following the plant's annual cycle.
@@ -39,7 +67,8 @@
     summer: [['lotusLeaf',-65,13,.9,-.4],['lotusLeaf',4,35,1,.35],['lotusLeaf',65,7,.88,-.8],['lotusLeaf',4,-29,.82,.8],['lotusLeaf',-41,-32,.65,-1],['lotusFlower',-13,18,.82,.12],['lotusBud',58,-4,.75,.3]],
     autumn: [['lotusYellowLeaf',-57,17,.9,-.4],['lotusYellowLeaf',13,33,.88,.35],['lotusDryLeaf',60,4,.7,-.8],['lotusPod',-15,-4,.86,-.14],['lotusPod',47,-19,.64,.25]],
     winter: [['lotusDryLeaf',-53,25,.7,-.4],['lotusDryLeaf',32,32,.54,.4],['lotusStem',-22,25,.95,-.1],['lotusStem',55,22,.73,.2],['lotusDryPod',-24,7,.74,-.22],['lotusDryPod',35,9,.62,.18]],
-    dragon: []
+    dragon: [],
+    xian: []
   };
   // Seconds the summer bud takes to open into a second flower: slow enough to read as a lotus
   // opening, not as a sprite swap.
@@ -54,10 +83,11 @@
     summer: { butterflies: [0, 1, 2], dragonflies: [0, 1], fireflies: 60 },
     autumn: { butterflies: [1], dragonflies: [0], fireflies: 0 },
     winter: { butterflies: [], dragonflies: [], fireflies: 0 },
-    dragon: { butterflies: [], dragonflies: [], fireflies: 0 }
+    dragon: { butterflies: [], dragonflies: [], fireflies: 0 },
+    xian: { butterflies: [], dragonflies: [], fireflies: 24 }
   };
   // Frogs have been retired from the pond; the sprite code stays for the atlas tests.
-  const SEASONAL_FROGS = { spring: 0, summer: 0, autumn: 0, winter: 0, dragon: 0 };
+  const SEASONAL_FROGS = { spring: 0, summer: 0, autumn: 0, winter: 0, dragon: 0, xian: 0 };
   function floaterDefinitions(season) {
     const drifters = root.POND_DRIFTERS?.[season] || [];
     return (seasonalFloaters[season] || FLOATERS).filter(f => f[3] !== 'f' || f[2] > 25 || !drifters.some(d => Math.hypot(d.ix-f[0],d.iy-f[1]) < Math.max(d.w,d.h)));
@@ -270,12 +300,17 @@
       const vw = view || { k: 1, squash: 1 }, S = R.sprites, v = this.variant;
       const s = scale * this.size * (1 + (.5 - this.depth) * .08) * vw.k, sy = s * vw.squash;
       const x = this.x * w, y = this.y * h, a = this.angle, c = Math.cos(a), si = Math.sin(a);
-      const fogA = .03 + this.depth * (vw.flat ? .42 : .3) + Math.max(0, 1 - vw.k) * .12, fog = [look.water[0], look.water[1], look.water[2], fogA];
+      // 远水的龟和鱼一样盖一层水色，免得壳太清晰像浮在瀑布前的亮水上。
+      const far = vw.far || 0;
+      const fogA = .03 + this.depth * (vw.flat ? .42 : .3) + Math.max(0, 1 - vw.k) * .12 + .2 * far * far, fog = [look.water[0], look.water[1], look.water[2], fogA];
       const at = (lx, ly) => [x + (lx * c - ly * si) * s, y + (lx * si + ly * c) * sy];
       // On the Dragon Gate's shallow run a turtle rests on the stones under a hand's depth of
       // water: her shadow has to sit right beneath her, or she reads as a sticker floating on top.
-      const off = (6 + (1 - this.depth) * (vw.flat ? 9 : 26)) * scale * vw.k, dx = look.shadowDir[0] * off, dy = look.shadowDir[1] * off,
-        sh = [0, 0, 0, (vw.flat ? .52 : .7) - (1 - this.depth) * .18], blur = [(1 - this.depth) * (vw.flat ? 1.6 : 1.1), 0, 0, 0];
+      // 远水的龟阴影同样收紧、减淡（和锦鲤的 farPull/farShade 一致），否则影子比壳还黑，
+      // 龟看着像浮在自己的影子上。近水 far=0，完全照旧。
+      const farPull = 1 - .62 * far, farShade = 1 - .6 * far * far;
+      const off = (6 + (1 - this.depth) * (vw.flat ? 9 : 26)) * scale * vw.k * farPull, dx = look.shadowDir[0] * off, dy = look.shadowDir[1] * off,
+        sh = [0, 0, 0, ((vw.flat ? .52 : .7) - (1 - this.depth) * .18) * farShade], blur = [(1 - this.depth) * (vw.flat ? 1.6 : 1.1), 0, 0, 0];
       // Water absorbs the warm end of the spectrum first, so a submerged shell reads cooler and a
       // touch darker than the same shell in air. Without that shift the sprite looks pasted on.
       const shellTint = vw.flat ? [.84, .93, .99, 1] : undefined;
@@ -782,7 +817,7 @@
       updateSpine(f, f.size * scene.sim.scale, scene.w, scene.h);
     }
     update(dt, R, scene, settings) {
-      const out = settings.angler !== false && settings.weather !== 'snow' && scene.season !== 'dragon';
+      const out = settings.angler !== false && settings.weather !== 'snow' && scene.season !== 'dragon' && scene.season !== 'xian';
       this.alpha = Math.min(1, Math.max(0, this.alpha + dt * (out ? .8 : -1.2)));
       [this.x, this.y] = R.imageToScreen(...ANGLER_SEAT);
       [this.fx, this.fy] = R.imageToScreen(...this.floatDesign);
@@ -1326,6 +1361,9 @@
     }
     setSeason(season) {
       this.season=season in POND_MAPS?season:'spring';this.map=POND_MAPS[this.season];
+      // 近端增益按场景取默认（仙池 .36、其它 .52）；标注器实时预览可覆盖 this.nearGain。
+      this.nearGain = NEAR_GAIN[this.season] || .52;
+      this.farScale = FAR_SCALE[this.season] || .70;
       this.insects = SEASONAL_INSECTS[this.season];
       this.activeButterflies = this.butterflies.filter(b => this.insects.butterflies.includes(b.species));
       this.activeDragonflies = this.dragonflies.filter(d => this.insects.dragonflies.includes(d.species));
@@ -1400,14 +1438,19 @@
     }
     // Where a point sits on the water as the eye sees it: 0 at the far bank, 1 at the near edge. A
     // portrait screen turns the painting on its side, so the near edge is then at the left.
-    surfaceDepth(x, y) { return this.R.turn ? 1 - x / this.w : y / this.h; }
+    surfaceDepth(x, y) {
+      // 透视线要同时看横向和纵向：横屏按画面 UV，竖屏跟着底图转 90°。
+      const nx = this.R.turn ? 1 - y / this.h : x / this.w;
+      const ny = this.R.turn ? 1 - x / this.w : y / this.h;
+      return depthAt(this.map, nx, ny);
+    }
     drop(x, y, r, s, rain = false) {
       // Large disturbances stay limited to two; small rain impacts need continuous waves.
       keep(this.waterRipples, p => p.until > this.time);
       if (s > .05 && (rain || this.waterRipples.length < 2)) {
         if (!rain) this.waterRipples.push({ until: this.time + 1.8 });
         // Canvas uses the small impact sprites below instead of making a second, large ring.
-        if (!rain || this.R.ripples !== false) this.R.drop(x, y, r, s * .65);
+        if (!rain || this.R.ripples !== false) this.R.drop(x, y, r, s * .65, this.surfaceDepth(x, y));
       }
       for (const p of this.petals) {
         if (p.visible === false) continue;
@@ -1760,6 +1803,18 @@
         target.shade *= 1.35;
         target.refract *= 1.15;
       }
+      if (this.season === 'xian') {
+        // 仙池是云雾里的静水：网状亮纹要淡，才不压过鱼和底图。
+        target.glint *= .3;
+        target.caustic *= .4;
+        target.wave *= .75;
+        // 鱼原本画在水下层，天光壳太薄（晴天 skyK 才 .025）就像贴在玻璃上，补一层天光让鱼沉下去。
+        // 但只能「补足到下限」：多云/雨/雪的 skyK 基线本就有 .05~.13，再等比放大会把水面蒙成灰白一片，
+        // 鱼也跟着发淡。所以晴天补到 .09，其它天气已够厚就不再加。
+        target.skyK = Math.max(target.skyK, .09);
+        target.refract *= 1.25;
+        target.shade *= 1.15;
+      }
       if (dt === undefined) { const dir = this.look.shadowDir; this.look = copyLook({}, target); this.look.shadowDir = dir; }
       else lerpLook(this.look, target, 1 - Math.exp(-dt * 1.1));
       // Clear skies remove the previous weather's clouds immediately; lighting still eases toward sunlight.
@@ -1835,7 +1890,7 @@
       // barely wider than a koi there, and a crab perched by the falls just reads as a speck of dirt
       // on the rocks. Turned off mid-walk (snow, or the crabs switch), they flee to the edge of
       // their patch and dive instead of blinking out; a season change re-homes them in setSeason.
-      const crabsOut = settings.crabs !== false && weather !== 'snow' && this.season !== 'dragon';
+      const crabsOut = settings.crabs !== false && weather !== 'snow' && this.season !== 'dragon' && this.season !== 'xian';
       for (const c of this.crabs) {
         // Reused list of homes other visible crabs occupy: no filter/map allocation per crab per frame.
         this.crabTaken.length = 0;
@@ -2104,7 +2159,7 @@
       const occ = p && this.sim.habitat ? this.sim.habitat.occlusion(cx, cy) : 0;
       // Near/far on the slanted water is separate from how deep she swims: a koi in the far reach
       // is visibly smaller (and a touch hazier) than the same koi at the near edge of the pond.
-      const portrait = creatureView(this.surfaceDepth(cx, cy));
+      const portrait = creatureView(this.surfaceDepth(cx, cy), this.nearGain, this.farScale);
       // The upper pool recedes towards the falls, so a koi up there must read visibly smaller than
       // one in the near pond: keep a real far/near ramp and recompute it from her live position.
       // The full open-pond curve (.55 + .9t) overdid it on these stacked terraces — the far fish
@@ -2152,15 +2207,26 @@
       // toward ghostly. Keep enough to bind them to the water and let caustics do the rest.
       // 龙门的水浅，鱼几乎贴着水面游，可那层水色不能省：白鲤一白到底，
       // 就成了一片画在水上的剪纸。整体比四季池塘多盖一层薄雾。
-      const fogA = .05 + f.depth * (.34 - .12 * p) + occ * .3 + Math.max(0, 1 - view.k) * .1 + shoreFog + p * .07;
+      // 远水（迈向消失点）的鱼再盖一层水色：那片水面在背景画里偏亮、靠近瀑布泡沫，
+      // 鱼身若太清晰就像贴在半空。按远近深度加一点雾，把远处的鱼压回水里；
+      // depthT≈1 的近水完全不加，四季没有 perspect 也不受影响。
+      const hasPersp = this.map && this.map.perspective ? 1 : 0;
+      const farFog = hasPersp * .22 * (1 - depthT) * (1 - depthT);
+      const fogA = .05 + f.depth * (.34 - .12 * p) + occ * .3 + Math.max(0, 1 - view.k) * .1 + shoreFog + p * .07 + farFog;
       const fog = [look.water[0], look.water[1], look.water[2], fogA];
       // The shadow lies on the bed: a fish near the bottom casts a dark, sharp one right beside
       // it; one cruising at the surface casts it further off, larger in blur and a little paler.
       // On the Dragon Gate's shallow run the water is only ankle-deep, so the shadow must hug the
       // fish: pushing it far out (as the deep open pond can afford) is what made a koi read as
       // hovering above the stones rather than swimming over them.
-      const off = (6 + (1 - f.depth) * (30 - 18 * p)) * this.scale * view.k, dx = look.shadowDir[0] * off, dy = look.shadowDir[1] * off,
-        sh = [0, 0, 0, (.72 - (1 - f.depth) * .18) * (1 - f.depth * .15 * p)], blur = [(1 - f.depth) * (1.1 + 1.4 * p), 0, 0, 0];
+      // 远水的鱼离消失点近、看着小，阴影若还按近水那样拖开，就会和鱼身脱节，
+      // 像浮在水面上方。用远近深度 depthT 把阴影收近：越远越贴身，鱼才像沉在水里。
+      const farPull = 1 - .62 * hasPersp * (1 - depthT);
+      // 阴影浓度也要随远近退掉：远水鱼身已被水色雾盖淡，影子若还那么黑，
+      // 影子就比鱼还显眼，鱼看着像浮在自己的影子上——这正是"飘在半空"的感觉。
+      const farShade = 1 - .6 * hasPersp * (1 - depthT) * (1 - depthT);
+      const off = (6 + (1 - f.depth) * (30 - 18 * p)) * this.scale * view.k * farPull, dx = look.shadowDir[0] * off, dy = look.shadowDir[1] * off,
+        sh = [0, 0, 0, (.72 - (1 - f.depth) * .18) * (1 - f.depth * .15 * p) * farShade], blur = [(1 - f.depth) * (1.1 + 1.4 * p), 0, 0, 0];
       // Pectoral fins spread when gliding or braking, fold back at speed, the inner one flares in a turn.
       const L = BODY.length * s, bl = f.v / L, pal = fishPalette(f), finDef = R.sprites[pal.kind === 'utsuri' ? 'finMoto' : 'fin'];
       const tint = pal.kind === 'utsuri' ? [1, 1, 1, .92] : this.finTint[f.palette];
@@ -2187,6 +2253,13 @@
       // A hooked koi leaps: its body rises above the water while the shadow stays on the surface.
       if (lift > 0) sh[3] *= Math.max(.15, 1 - lift / (70 * this.scale));
       R.fish('shadow', cell, pose, s, cx, cy, k, sh, blur, dx, dy);
+      // 透视形变：脊骨逐段按“到消失点的距离”缩放——离消失点越近越小、越远越大。
+      // 于是鱼头朝向消失点时收小、鱼尾留在近处放大，是真正的近大远小形变，
+      // 而不是整条鱼用一个 k 等比放大缩小。默认透视（消失点在画面上沿）不启用，四季保持原样。
+      const persp = this.map && this.map.perspective;
+      if (!override && persp && Array.isArray(persp.vanish) && Number(persp.vanish[1]) > .01) {
+        warpSpineForPerspective(pose, cx, cy, persp.vanish[0] * this.w, persp.vanish[1] * this.h);
+      }
       const outFog = override ? [look.water[0], look.water[1], look.water[2], .04] : fog;
       // Water absorbs the warm end of the spectrum, so a koi seen through even a shallow run reads a
       // little cooler and less saturated than the same koi out of the water. On the Dragon Gate the
@@ -2233,9 +2306,11 @@
           // ramp, and (via `flat`) a shadow that lies right under her instead of trailing away.
           const tv = this.surfaceDepth(it.t.x * w, it.t.y * h);
           // 和锦鲤用同一条远近曲线：乌龟原来是 .84~1.10，几乎不随位置缩，上潭那只就顶得和近处一样大。
+          // 仙池乌龟和锦鲤用同一条远近曲线（含标注器调出的 nearGain/farScale），
+          // 否则远龟按默认 .70+.52t 画，比同样远的鱼大一圈，像浮在水面。
           it.t.draw(R, w, h, scale, look, this.season === 'dragon'
             ? { k: .54 + .56 * tv, squash: .82 + .18 * tv, flat: 1 }
-            : creatureView(tv));
+            : creatureView(tv, this.nearGain, this.farScale, this.map ? this.map.perspective : null));
         }
         else if (it.f.spriteReady && it.f.spine) this.koi(it.f, it.i);
       }
@@ -2285,8 +2360,11 @@
       // Floating: petals and food.
       for (const p of this.petals) {
         const fade = Math.min(1, p.age / 3, (p.life - p.age) / 4), s = scale * p.s;
-        R.sprite('shadow', R.sprites.petal, p.x + look.shadowDir[0] * 14 * scale, p.y + look.shadowDir[1] * 14 * scale, p.a, s, s, [0, 0, 0, .35 * fade]);
-        R.sprite('surface', R.sprites.petal, p.x, p.y, p.a, s, s, [look.bright * look.tint[0], look.bright * look.tint[1], look.bright * look.tint[2], fade]);
+        // 花瓣和鱼食一样贴在水面上，也该跟着透视走：远处变小变扁、阴影贴得更近。
+        // 以前花瓣用固定大小，远水的花瓣和近处一样大，像贴纸浮在瀑布前的半空。
+        const v = surfaceView(this.surfaceDepth(p.x, p.y)), sx = s * v.k, sy = s * v.k * v.squash, off = (9 + 14 * (v.k - .74)) * scale;
+        R.sprite('shadow', R.sprites.petal, p.x + look.shadowDir[0] * off, p.y + look.shadowDir[1] * off, p.a, sx, sy, [0, 0, 0, .35 * fade]);
+        R.sprite('surface', R.sprites.petal, p.x, p.y, p.a, sx, sy, [look.bright * look.tint[0], look.bright * look.tint[1], look.bright * look.tint[2], fade]);
       }
       const lit = [look.bright * look.tint[0], look.bright * look.tint[1], look.bright * look.tint[2]];
       for (const p of sim.food) {
@@ -2348,11 +2426,11 @@
         // foreshortening as the ripples: wider and rounder near the bottom, flatter up the pond.
         const v = surfaceView(this.surfaceDepth(p.x, p.y));
         if (p.rain) {
-          const r = p.s * (.2 + .8 * Math.sqrt(t)) * v.k, a = Math.pow(1 - t, 1.3) * .6;
+          const r = p.s * (.2 + .8 * Math.sqrt(t)) * v.k, a = Math.pow(1 - t, 1.3) * .3;
           R.sprite('surface', R.sprites.ring, p.x, p.y + .8 * scale, 0, r, r * v.squash, [.08, .16, .18, a * .3]);
           R.sprite('surface', R.sprites.ring, p.x, p.y, 0, r, r * v.squash, [.76, .88, .93, a]);
         }
-        else if (p.ring) { const r = p.s * (.25 + .75 * Math.sqrt(t)) * v.k, a = Math.pow(1 - t, 1.6) * (p.leaf ? .75 : .45); R.sprite('surface', R.sprites.ring, p.x, p.y, 0, r, r * v.squash, [lit[0] * a, lit[1] * a, lit[2] * a, a]); }
+        else if (p.ring) { const r = p.s * (.25 + .75 * Math.sqrt(t)) * v.k, a = Math.pow(1 - t, 1.6) * (p.leaf ? .375 : .225); R.sprite('surface', R.sprites.ring, p.x, p.y, 0, r, r * v.squash, [lit[0] * a, lit[1] * a, lit[2] * a, a]); }
         else { const a = (1 - t) * .8, r = p.s * .16 * (1 - t * .4); R.sprite('air', R.sprites.dot, p.x, p.y, 0, r, r, [a, a, a, a]); }
       }
       // Water sluiced off a leaf, and snow knocked off a rock: motes that fall and fade.
@@ -2393,5 +2471,5 @@
     ctx.globalAlpha = 1;
     root.PondGL.drawStrip2D(ctx, sprite, pose, s, x, y, 1, true);
   }
-  root.PondScene = { PondScene, drawKoi2D, lookFor, floatMask, moonPhase };
+  root.PondScene = { PondScene, drawKoi2D, lookFor, floatMask, moonPhase, warpSpineForPerspective };
 })(window);

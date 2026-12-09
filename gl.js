@@ -3,6 +3,10 @@
 (function (root) {
   'use strict';
   const { BODY, surfaceView } = root.PondCore;
+  // 视频场景里鱼龟与底图的正片叠底强度：0 关闭，1 完全叠底。调大更"融进画面"但会更暗。
+  // near/far 是近水与远水各自的融合基底，合强度 × 基底 = 该处的实际融合量。
+  // 这些值放在 state 上，标注器可通过 setBlend 实时调，写回文件才永久生效。
+  const BLEND_DEFAULT = .75, NEAR_BLEND_DEFAULT = .7, FAR_BLEND_DEFAULT = 1;
   const ATLAS = 2048, FISH_PPU = 3.5, CELL_W = Math.round(BODY.width * FISH_PPU), CELL_H = Math.round(BODY.half * 2 * FISH_PPU);
   const CELL_COLS = 6, CELL_PITCH_X = 340, CELL_PITCH_Y = CELL_H + 4, MISC_Y = CELL_PITCH_Y * 11 + 8, MAX_FISH = 66, SEG_UNITS = BODY.length / BODY.segments;
   const cellOrigin = i => [(i % CELL_COLS) * CELL_PITCH_X + 2, Math.floor(i / CELL_COLS) * CELL_PITCH_Y + 2];
@@ -152,9 +156,13 @@ void main(){
 
   const FS_SPRITE = `#version 300 es
 precision highp float;
-uniform sampler2D uTex, uCaustic, uCloud; uniform int uMode; uniform float uBias, uCausticK, uLightK, uShadowCloud; uniform vec3 uLight;
-uniform vec4 uPlantLook, uPlantAir; uniform vec3 uPlantTint, uPlantSky;
+uniform sampler2D uTex, uCaustic, uCloud, uFloat; uniform int uMode; uniform float uBias, uCausticK, uLightK, uShadowCloud, uMaskK; uniform vec3 uLight;
+uniform vec3 uBedU, uBedV; uniform vec4 uPlantLook, uPlantAir; uniform vec3 uPlantTint, uPlantSky;
+// uBlendBed/uBlendK: 视频场景里鱼龟和底图的正片叠底融合（uBlendK=0 时关闭）。
+// uPersp=(vanish.x,vanish.y,nearMid.y,span)，uPerspOn 开启时按远近调融合强度：远水融得多、近水保持清晰。
+uniform sampler2D uBlendBed; uniform float uBlendK, uBlendNear, uBlendFar; uniform vec4 uPersp; uniform float uPerspOn;
 in vec2 vUv; in vec4 vColor; in vec4 vFog; in vec4 vLight; in vec2 vScreen; in vec2 vPlantSlope; out vec4 o;
+${BED}
 void main(){
   // Shadows carry their own blur in vFog.x: fish near the surface cast softer shadows than those near the bed.
   vec4 t = texture(uTex, vUv, uBias + (uMode == 1 ? vFog.x : 0.));
@@ -162,6 +170,8 @@ void main(){
   // The body is lit as a cylinder, so the flank facing the sun brightens and the sheen slides round as the fish turns.
   vec2 across = vec2(dFdx(vLight.x), dFdy(vLight.x));
   float a = t.a * vColor.a, sun = 1. - texture(uCloud, vScreen).r;
+  // 前景遮挡的优先级最高：石头 / 柱子区域内的水面精灵（尤其是涟漪环）也要被抹掉。
+  if (uMaskK > .5) a *= 1. - texture(uFloat, bedUv(vScreen)).r;
   if (uMode == 1) { o = vec4(0., 0., 0., a * mix(1., .35 + .65 * sun, uShadowCloud)); return; }
   vec3 rgb = t.rgb * vColor.rgb * vColor.a;
   // Added plants receive the same cloud shade, sky colour and grading as the painted pond.
@@ -210,6 +220,30 @@ void main(){
   }
   if (uCausticK > 0.) rgb += texture(uCaustic, vScreen).r * uCausticK * a;
   rgb = mix(rgb, vFog.rgb * a, vFog.a);
+  if (uMode == 4 && uBlendK > 0. && a > .001) {
+    // 正片叠底（multiply）：结果的暗部沉进底图、亮部透出底图纹理，鱼龟像被水色染进画面，
+    // 而不是盖在上面。纯 multiply 会把鱼压得太暗、白鱼消失，所以只取一部分：
+    // 先把预乘的鱼色还原成不透明度无关的色相 fish，叠到脚下底图 bed 上，再按强度混合回原色。
+    // 强度随远近变化：远水（靠近消失点）融得多，近水保持清晰——否则连贴镜头的鱼也被压淡。
+    float t = 1. - vScreen.y;                       // 无透视时按纵向兜底
+    if (uPerspOn > .5) {
+      float dx = abs(vScreen.x - uPersp.x) * .15, dy = abs(vScreen.y - uPersp.y);
+      t = clamp(length(vec2(dx, dy)) / max(uPersp.w, .001), 0., 1.);
+    }
+    // 近水/远水各自的融合基底：强度 = 总量 × mix(近基底, 远基底, 远度²)。
+    // 近基底让贴镜头的鱼也染上底图，远基底可单独调远水的融合量（默认 1 = 满强度）。
+    float k = uBlendK * (uPerspOn > .5 ? mix(uBlendNear, uBlendFar, (1. - t) * (1. - t)) : 1.);
+    vec3 bed = texture(uBlendBed, bedUv(vScreen)).rgb;
+    vec3 fish = clamp(rgb / a, 0., 2.);
+    vec3 mul = bed * fish;
+    // 池底浅色鹅卵石那片，白鱼/浅色斑叠底后沉到和水色一样暗，看着像透明。
+    // 让叠底只吃鱼的暗部：越亮的鱼身越少叠，白鱼保住自身亮度不消失；
+    // 深色鱼和鱼身暗处照常叠进水里。亮部仍留三成融合，不至于又变回贴纸。
+    float fl = dot(clamp(fish, 0., 1.), vec3(.299, .587, .114));
+    float dark = mix(.3, 1., 1. - smoothstep(.35, .8, fl));
+    vec3 blended = mix(fish, mul * 1.25, k * dark);
+    rgb = clamp(blended, 0., 2.) * a;
+  }
   o = uMode == 2 ? vec4(rgb, 0.) : vec4(rgb, a);
 }`;
 
@@ -218,23 +252,42 @@ void main(){
 precision highp float;
 uniform sampler2D uHeight, uWaves, uNoise;
 uniform vec2 uView, uSimTexel; uniform float uTime, uRipple, uWaveAmp; uniform vec3 uSun;
+// uPersp = (vanish.x, vanish.y, nearMid.y, span) in GL uv (y up); uPerspOn enables the perspective warp.
+uniform vec4 uPersp; uniform float uPerspOn;
 in vec2 vUv; out vec4 o;
+// Same reading as core.js depthAt: distance from the vanishing point, eased by a small x term.
+// 0 = far, 1 = near. Without a perspective we fall back to a plain top-to-bottom ramp.
+float pondDepth(vec2 uv){
+  if(uPerspOn < .5) return 1. - uv.y;
+  float dx = abs(uv.x - uPersp.x) * .15, dy = abs(uv.y - uPersp.y);
+  return clamp(length(vec2(dx, dy)) / max(uPersp.w, .001), 0., 1.);
+}
 void main(){
   vec2 px = vUv * uView, st = uSimTexel * 1.5;
   float hL = texture(uHeight, vUv - vec2(st.x, 0.)).r, hR = texture(uHeight, vUv + vec2(st.x, 0.)).r;
   float hD = texture(uHeight, vUv - vec2(0., st.y)).r, hU = texture(uHeight, vUv + vec2(0., st.y)).r;
   vec2 g = vec2(hR - hL, hU - hD) * uRipple;
+  // 波纹场跟着透视走：采样坐标按远近缩放，远处（t→0）波长压短显得密，近处（t→1）疏而大；
+  // 振幅也随远近渐变，远水细碎、近水起伏更明显，和鱼/涟漪的 surfaceView 是同一套读法。
+  float t = pondDepth(vUv);
+  float waveScale = mix(1.9, .75, t);
+  vec2 wpx = px * waveScale;
+  // 远水（t→0）的波纹别衰减得太狠：透视场景里鱼游到瀑布前的亮水区时，
+  // 太弱的波峰压不出天光薄壳，鱼和花瓣就成了浮在水面上的剪纸。抬高远水振幅下限，
+  // 让那片水始终有一层起伏把水下的东西包住。非透视场景（uPerspOn=0）沿用原样。
+  float farFloor = mix(.6, .85, uPerspOn);
+  float wamp = uWaveAmp * mix(farFloor, 1.12, t);
   mat2 r1 = mat2(.8, .6, -.6, .8), r2 = mat2(.28, -.96, .96, .28);
-  vec2 w1 = texture(uWaves, r1 * px / 560. + vec2(uTime * .010, uTime * .006)).rg * 2. - 1.;
-  vec2 w2 = texture(uWaves, r2 * px / 330. + vec2(-uTime * .008, uTime * .011)).rg * 2. - 1.;
-  vec2 w3 = texture(uWaves, px / 170. + vec2(uTime * .017, -uTime * .013)).rg * 2. - 1.;
-  g += (transpose(r1) * w1 * .55 + transpose(r2) * w2 * .4 + w3 * .22) * uWaveAmp;
+  vec2 w1 = texture(uWaves, r1 * wpx / 560. + vec2(uTime * .010, uTime * .006)).rg * 2. - 1.;
+  vec2 w2 = texture(uWaves, r2 * wpx / 330. + vec2(-uTime * .008, uTime * .011)).rg * 2. - 1.;
+  vec2 w3 = texture(uWaves, wpx / 170. + vec2(uTime * .017, -uTime * .013)).rg * 2. - 1.;
+  g += (transpose(r1) * w1 * .55 + transpose(r2) * w2 * .4 + w3 * .22) * wamp;
   g /= 1. + length(g) * .8;
   // Sun glitter: tiny facets from fast capillary ripples, gathered in drifting patches.
-  vec2 hf = texture(uWaves, px / 44. + vec2(uTime * .09, -uTime * .07)).rg * 2. - 1.;
-  vec2 hf2 = texture(uWaves, r2 * px / 27. + vec2(-uTime * .12, uTime * .05)).rg * 2. - 1.;
-  vec3 Ng = normalize(vec3(-(g * .6 + (hf + transpose(r2) * hf2) * .2 * (.4 + uWaveAmp)), 1.));
-  float patchy = smoothstep(.3, .75, texture(uNoise, px / 480. + vec2(uTime * .012, uTime * .007)).b);
+  vec2 hf = texture(uWaves, wpx / 44. + vec2(uTime * .09, -uTime * .07)).rg * 2. - 1.;
+  vec2 hf2 = texture(uWaves, r2 * wpx / 27. + vec2(-uTime * .12, uTime * .05)).rg * 2. - 1.;
+  vec3 Ng = normalize(vec3(-(g * .6 + (hf + transpose(r2) * hf2) * .2 * (.4 + wamp)), 1.));
+  float patchy = smoothstep(.3, .75, texture(uNoise, wpx / 480. + vec2(uTime * .012, uTime * .007)).b);
   float glint = pow(max(dot(Ng, normalize(uSun + vec3(0., 0., 1.))), 0.), 1100.) * patchy;
   o = vec4(g * .25 + .5, min(1., glint), 1.);
 }`;
@@ -543,7 +596,7 @@ void main(){
     if (!gl) return null;
     const resources = { Shader: new Set(), Program: new Set(), Texture: new Set(), Framebuffer: new Set(), Buffer: new Set(), VertexArray: new Set() };
     let lost = false, disposed = false, checkFrame = true, clearState = () => {};
-    const state = { w: 1, h: 1, dpr: 1, quality: 'high', displayMode: 'auto', scene: null, shadow: null, caustic: null, surface: null, cloud: null, sim: [null, null], simW: 1, simH: 1, simAcc: 0, cloudCleared: false, causticFrame: 0, causticDirty: true, videoTexBed: null, videoTexReady: false, bed: { u: [1, 0, 0], v: [0, 1, 0], turn: 0 } };
+    const state = { w: 1, h: 1, dpr: 1, quality: 'high', displayMode: 'auto', scene: null, shadow: null, caustic: null, surface: null, cloud: null, sim: [null, null], simW: 1, simH: 1, simAcc: 0, cloudCleared: false, causticFrame: 0, causticDirty: true, videoTexBed: null, videoTexReady: false, persp: [.5, 1, 0, 1, 0], blendK: BLEND_DEFAULT, blendNear: NEAR_BLEND_DEFAULT, blendFar: FAR_BLEND_DEFAULT, bed: { u: [1, 0, 0], v: [0, 1, 0], turn: 0 } };
     function track(kind, resource) {
       if (!resource) throw Error(`pond ${kind} unavailable`);
       resources[kind].add(resource); return resource;
@@ -720,11 +773,16 @@ void main(){
     function bindTex(unit, tex) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); }
     let lightDir = [-.45, .45, .77], lightK = 1;
     // shadowCloud: 1 for shadows cast on the water surface, which pale under a cloud; bed shadows are paled by the bed pass.
-    function drawBatch(b, mode, bias, causticK, shadowCloud = 0, plantEnv) {
+    function drawBatch(b, mode, bias, causticK, shadowCloud = 0, plantEnv, maskK = false, blendBed, blendK = 0) {
       if (!b.ni) return;
       const p = P.sprite; gl.useProgram(p);
       gl.uniform3fv(p.u('uLight'), lightDir); gl.uniform1f(p.u('uLightK'), lightK); gl.uniform1f(p.u('uShadowCloud'), shadowCloud);
       gl.uniform2f(p.u('uView'), state.w, state.h); gl.uniform1i(p.u('uMode'), mode); gl.uniform1f(p.u('uBias'), bias || 0); gl.uniform1f(p.u('uCausticK'), causticK || 0);
+      gl.uniform1f(p.u('uMaskK'), maskK ? 1 : 0);
+      gl.uniform1f(p.u('uBlendK'), blendK || 0); gl.uniform1f(p.u('uBlendNear'), state.blendNear); gl.uniform1f(p.u('uBlendFar'), state.blendFar);
+      gl.uniform4fv(p.u('uPersp'), state.persp.slice(0, 4)); gl.uniform1f(p.u('uPerspOn'), state.persp[4]);
+      if (blendK > 0 && blendBed) { setBed(p); bindTex(5, blendBed); gl.uniform1i(p.u('uBlendBed'), 5); }
+      if (maskK && floatTex) { setBed(p); bindTex(4, floatTex); gl.uniform1i(p.u('uFloat'), 4); }
       if (plantEnv) {
         gl.uniform4f(p.u('uPlantLook'), plantEnv.bright, plantEnv.sat, plantEnv.cloudShade, plantEnv.wetCover || 0);
         gl.uniform4f(p.u('uPlantAir'), plantEnv.skyK, plantEnv.vignette, plantEnv.mist || 0, plantEnv.flash || 0);
@@ -776,7 +834,9 @@ void main(){
       if (!xf.alt || !isFinite(dur) || dur < 2.4) {
         const now = xf.cur.currentTime;
         if (!xf.alt && isFinite(dur) && Number.isFinite(xf.lastTime) && now + .12 < xf.lastTime) {
-          xf.seamTotal = Math.min(.55, dur * .2);
+          // Each scene can ask for a longer tail-frame dissolve. The Xian clip has visibly
+          // different first and last frames, so it uses 0.9s instead of the short default.
+          xf.seamTotal = Math.min(1.2, Math.max(.35, Number(src.dataset?.seamSeconds) || Math.min(.55, dur * .2)));
           xf.seam = xf.seamTotal;
         }
         xf.lastTime = now;
@@ -879,7 +939,9 @@ void main(){
           arr.fill(0); sqArr.fill(1);
           for (let i = 0; i < count; i++) {
             const d = drops[start + i], r = Math.max(d[2], minR), offset = i * 4;
-            arr[offset] = d[0] / w; arr[offset + 1] = 1 - d[1] / h; arr[offset + 2] = r / h; arr[offset + 3] = d[3] * Math.min(1, d[2] / r + .25);
+            arr[offset] = d[0] / w; arr[offset + 1] = 1 - d[1] / h; arr[offset + 2] = r / h;
+            // 水纹只保留一半强度：看得见涟漪，但不再压过鱼和底图。
+            arr[offset + 3] = d[3] * Math.min(1, d[2] / r + .25) * .5;
             sqArr[i] = d[4] || 1;
           }
           gl.useProgram(p); gl.uniform4fv(p.u('uDrops'), arr); gl.uniform1fv(p.u('uSquash'), sqArr); gl.uniform1i(p.u('uCount'), count);
@@ -952,12 +1014,16 @@ void main(){
       // eased off the sharpening too: a body seen through moving water is never razor-edged, and
       // the softer outline is what stops the sprite reading as a cut-out.
       const video = !!state.videoBed;
-      drawBatch(batches.under, 0, video ? .12 : -.9, env.caustic * (video ? .85 : .35));  // sharper mip: keeps the koi's scales readable at pond size
+      // 视频场景的鱼龟用正片叠底融进动态底图：mode 4 在 sprite shader 里采样 bed 做 multiply。
+      // 静态四季场景保持 mode 0 原样，不受影响。
+      drawBatch(batches.under, video ? 4 : 0, video ? .12 : -.9, env.caustic * (video ? .85 : .35),
+        0, null, false, video ? bedTex : null, video ? state.blendK : 0);  // sharper mip: keeps the koi's scales readable at pond size
       // 6. Water surface: slopes and glitter at reduced resolution, then refraction, sky and grading at full.
       gl.disable(gl.BLEND);
       gl.bindFramebuffer(gl.FRAMEBUFFER, state.surface.fb); gl.viewport(0, 0, state.surface.w, state.surface.h);
       p = P.surface; gl.useProgram(p);
       gl.uniform2f(p.u('uView'), w, h); gl.uniform2f(p.u('uSimTexel'), 1 / state.simW, 1 / state.simH); gl.uniform1f(p.u('uTime'), time);
+      gl.uniform4fv(p.u('uPersp'), state.persp.slice(0, 4)); gl.uniform1f(p.u('uPerspOn'), state.persp[4]);
       gl.uniform1f(p.u('uRipple'), state.sim[0] ? env.ripple : 0); gl.uniform1f(p.u('uWaveAmp'), env.wave); gl.uniform3fv(p.u('uSun'), env.sun);
       bindTex(0, state.sim[0] ? state.sim[0].tex : noiseTex); gl.uniform1i(p.u('uHeight'), 0); bindTex(1, waveTex); gl.uniform1i(p.u('uWaves'), 1); bindTex(2, noiseTex); gl.uniform1i(p.u('uNoise'), 2);
       drawQuad();
@@ -986,7 +1052,7 @@ void main(){
       }
       // 7. Things on and above the surface.
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      drawBatch(batches.surface, 0, 0, 0);
+      drawBatch(batches.surface, 0, 0, 0, 0, null, true);   // 水面精灵（含涟漪环）也受前景遮挡
       drawBatch(batches.plantShadow, 1, .4, 0, 1);
       drawBatch(batches.plants, 3, -.8, 0, 0, env);
       drawBatch(batches.airShadow, 1, 2.6, 0, 1);
@@ -1019,6 +1085,28 @@ void main(){
       },
       // 1 when the painting is turned a quarter to fill a portrait screen, so depth runs along x.
       get turn() { return state.bed.turn; },
+      // 场景的透视线（UV，y 向下）转成 GL uv（y 向上）交给水面波纹场：消失点、近端中点、跨度。
+      // 没有透视线的场景保持默认（线性、关闭），和加这一层之前的表现完全一致。
+      setPerspective(p) {
+        if (disposed) return;
+        const v = p && p.vanish, n = p && p.near;
+        if (!Array.isArray(v) || v.length !== 2 || !Array.isArray(n) || n.length !== 2) { state.persp = [.5, 1, 0, 1, 0]; return; }
+        // 透视点可以在画布外，按宽松限位收一下即可；GL uv 只是把 y 翻过来。
+        const b = (root.PondCore && root.PondCore.PERSP_BOUND) || { min: 0, max: 1 };
+        const unit = q => Math.min(b.max, Math.max(b.min, Number(q) || 0));
+        const vx = unit(v[0]), vy = 1 - unit(v[1]);
+        const my = 1 - unit((Number(n[0]?.[1]) + Number(n[1]?.[1])) / 2);
+        state.persp = [vx, vy, my, Math.abs(my - vy) || 1, 1];
+      },
+      // 标注器实时调正片叠底：k=总强度，near=近水基底，far=远水基底（可选）；
+      // 写回 BLEND_DEFAULT/NEAR_BLEND_DEFAULT/FAR_BLEND_DEFAULT 才永久生效。
+      setBlend(k, near, far) {
+        if (disposed) return;
+        if (Number.isFinite(k)) state.blendK = Math.min(1, Math.max(0, k));
+        if (Number.isFinite(near)) state.blendNear = Math.min(1, Math.max(0, near));
+        if (Number.isFinite(far)) state.blendFar = Math.min(1, Math.max(0, far));
+      },
+      get blend() { return { k: state.blendK, near: state.blendNear, far: state.blendFar }; },
       // Point the bed at a <video> element (or null to return to the still painting).
       setVideoBed(video) {
         // A new clip (or leaving the scene) restarts the dissolve bookkeeping: the twin is only useful
@@ -1028,9 +1116,9 @@ void main(){
       },
       // A pellet, a finger or a fish's wake touches the near water or the far water; the ring it starts is
       // that much wider and rounder where the surface is close to the eye, and flatter where it recedes.
-      drop(x, y, r, s) {
+      drop(x, y, r, s, depth) {
         if (disposed || lost || drops.length >= 96) return;
-        const v = surfaceView(state.bed.turn ? 1 - x / state.w : y / state.h);
+        const v = surfaceView(depth !== undefined ? depth : (state.bed.turn ? 1 - x / state.w : y / state.h));
         drops.push([x, y, r * v.k, s, v.squash]);
       },
       // One leaf, flower or rock from the painting (design-space ellipse), turned by angle and moved by (dx, dy) screen px.
@@ -1109,21 +1197,23 @@ void main(){
   // Draw a koi sprite along a posed spine with Canvas 2D, one slice per segment.
   function drawStrip2D(ctx, img, pose, s, cx, cy, k, joinedTail = false, dy = 0) {
     const n = BODY.segments, tailJoint = joinedTail ? 11 : n, hh = BODY.half * s * k, ppu = img.width / BODY.width;
+    // 法线长度在透视形变时被改成逐点宽度系数（默认 1）；横向游的鱼靠消失点那侧由此变窄。
+    const half = i => hh * (Math.hypot(pose[i * 4 + 2], pose[i * 4 + 3]) || 1);
     for (let i = 0; i < tailJoint; i++) {
       const ax = cx + (pose[i * 4] - cx) * k, ay = cy + (pose[i * 4 + 1] - cy) * k + dy, bx = cx + (pose[i * 4 + 4] - cx) * k, by = cy + (pose[i * 4 + 5] - cy) * k + dy;
-      const len = Math.hypot(bx - ax, by - ay), sx = (BODY.nose - (i + 1) * SEG_UNITS - BODY.left) * ppu, head = i === 0 ? 2 : 0;
+      const len = Math.hypot(bx - ax, by - ay), sx = (BODY.nose - (i + 1) * SEG_UNITS - BODY.left) * ppu, head = i === 0 ? 2 : 0, hi = half(i + 1);
       ctx.save(); ctx.translate(bx, by); ctx.rotate(Math.atan2(ay - by, ax - bx));
-      ctx.drawImage(img, sx, 0, (SEG_UNITS + head) * ppu, img.height, 0, -hh, len + head * s * k + .6, hh * 2);
-      if (i === n - 1) ctx.drawImage(img, 0, 0, 2 * ppu, img.height, -2 * s * k, -hh, 2 * s * k + .4, hh * 2);
+      ctx.drawImage(img, sx, 0, (SEG_UNITS + head) * ppu, img.height, 0, -hi, len + head * s * k + .6, hi * 2);
+      if (i === n - 1) ctx.drawImage(img, 0, 0, 2 * ppu, img.height, -2 * s * k, -hi, 2 * s * k + .4, hi * 2);
       ctx.restore();
     }
     if (!joinedTail) return;
     // Preview tails move as one membrane, keeping translucent pixels free of strip seams.
     const ax = cx + (pose[tailJoint * 4] - cx) * k, ay = cy + (pose[tailJoint * 4 + 1] - cy) * k + dy;
     const bx = cx + (pose[n * 4] - cx) * k, by = cy + (pose[n * 4 + 1] - cy) * k + dy;
-    const len = Math.hypot(ax - bx, ay - by), sourceWidth = (BODY.nose - tailJoint * SEG_UNITS - BODY.left) * ppu;
+    const len = Math.hypot(ax - bx, ay - by), sourceWidth = (BODY.nose - tailJoint * SEG_UNITS - BODY.left) * ppu, hi = half(n);
     ctx.save(); ctx.translate(bx, by); ctx.rotate(Math.atan2(ay - by, ax - bx));
-    ctx.drawImage(img, 0, 0, sourceWidth, img.height, -2 * s * k, -hh, len + 2 * s * k + .6, hh * 2);
+    ctx.drawImage(img, 0, 0, sourceWidth, img.height, -2 * s * k, -hi, len + 2 * s * k + .6, hi * 2);
     ctx.restore();
   }
 
@@ -1149,8 +1239,11 @@ void main(){
       kind: '2d', ripples: false, sprites,
       // Same portrait turn as the WebGL path, so callers can lay things out on the water the same way.
       get turn() { return state.bed.turn; },
-      // 2D fallback has no video-texture path; keep the API shape identical to WebGL.
+      // 2D fallback has no video-texture path or wave field; keep the API shape identical to WebGL.
       setVideoBed() {},
+      setPerspective() {},
+      setBlend() {},
+      get blend() { return { k: BLEND_DEFAULT, near: NEAR_BLEND_DEFAULT, far: FAR_BLEND_DEFAULT }; },
       dispose() {
         if (disposed) return;
         disposed = true; fishCanvases.length = rings.length = 0;
@@ -1168,11 +1261,11 @@ void main(){
       },
       imageToScreen(x, y) { return bedToScreen(state.bed, x / (designW || bedImage.width), y / (designH || bedImage.height), state.w, state.h); },
       setFish(i, sprite) { if (disposed) return; const c = fishCanvases[i] || (fishCanvases[i] = document.createElement('canvas')); c.width = sprite.width; c.height = sprite.height; c.getContext('2d').drawImage(sprite, 0, 0); },
-      drop(x, y, r, s) {
+      drop(x, y, r, s, depth) {
         // The flat fallback draws its ring at a fixed rate; carry the same slanted-view reading over:
         // near water gets a bigger, rounder ring, far water a smaller, flatter one.
         if (disposed || s <= .05 || rings.length >= 2) return;
-        const v = surfaceView(state.bed.turn ? 1 - x / state.w : y / state.h);
+        const v = surfaceView(depth !== undefined ? depth : (state.bed.turn ? 1 - x / state.w : y / state.h));
         rings.push({ x, y, age: 0, max: 1.2, k: v.k, squash: v.squash, r0: r });
       },
       floater() {},
@@ -1190,7 +1283,8 @@ void main(){
         for (const l of LAYERS) {
           ctx.globalCompositeOperation = l === 'glow' ? 'lighter' : 'source-over';
           for (const q of queue[l]) {
-            ctx.globalAlpha = q[q.length - 1];
+            // 鱼批次末尾是 dx/dy 位移，透明度在 q[7]；别的批次才在末位。
+            ctx.globalAlpha = q[0] === 'f' ? q[7] : q[q.length - 1];
             if (q[0] === 's' || q[0] === 'p') {
               const [, def, x, y, angle, sx, sy] = q;
               ctx.save(); ctx.translate(x, y); ctx.rotate(angle); ctx.scale(sx / def.ppu, sy / def.ppu);
@@ -1210,24 +1304,26 @@ void main(){
             } else drawStrip2D(ctx, q[1], q[2], q[3], q[4], q[5], q[6], false, q[8] || 0);
           }
           queue[l].length = 0;
-          if (l === 'under' && floatMask) {
-            if (!foreground) foreground = foregroundMask(floatMask);
-            const origin=bedToScreen(state.bed,0,0,state.w,state.h);
-            const x=bedToScreen(state.bed,1,0,state.w,state.h),y=bedToScreen(state.bed,0,1,state.w,state.h);
-            ctx.save();ctx.globalAlpha=1;ctx.globalCompositeOperation='destination-out';
-            ctx.transform((x[0]-origin[0])/foreground.width,(x[1]-origin[1])/foreground.width,
-              (y[0]-origin[0])/foreground.height,(y[1]-origin[1])/foreground.height,origin[0],origin[1]);
-            // Reveal the original CSS bed instead of painting a differently tinted copy over it.
-            ctx.drawImage(foreground,0,0);ctx.restore();
-          }
         }
         ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
         for (const r of rings) {
           r.age += dt; const f = Math.max(0, 1 - r.age / r.max), rad = (4 + r.age * 60) * (r.k || 1);
-          ctx.strokeStyle = `rgba(244,250,228,${f * .5})`; ctx.lineWidth = 1; ctx.beginPath();
+          ctx.strokeStyle = `rgba(244,250,228,${f * .25})`; ctx.lineWidth = 1; ctx.beginPath();
           ctx.ellipse(r.x, r.y, rad, rad * (r.squash || .92), 0, 0, Math.PI * 2); ctx.stroke();
         }
         for (let i = rings.length - 1; i >= 0; i--) if (rings[i].age > rings[i].max) rings.splice(i, 1);
+        // 前景遮挡优先级最高：所有精灵层和水纹画完之后统一擦除，石头上不会留下涟漪。
+        if (floatMask) {
+          if (!foreground) foreground = foregroundMask(floatMask);
+          const origin=bedToScreen(state.bed,0,0,state.w,state.h);
+          const x=bedToScreen(state.bed,1,0,state.w,state.h),y=bedToScreen(state.bed,0,1,state.w,state.h);
+          ctx.save();ctx.globalAlpha=1;ctx.globalCompositeOperation='destination-out';
+          ctx.transform((x[0]-origin[0])/foreground.width,(x[1]-origin[1])/foreground.width,
+            (y[0]-origin[0])/foreground.height,(y[1]-origin[1])/foreground.height,origin[0],origin[1]);
+          // Reveal the original CSS bed instead of painting a differently tinted copy over it.
+          ctx.drawImage(foreground,0,0);ctx.restore();
+          ctx.globalCompositeOperation='source-over';
+        }
       }
     };
   }

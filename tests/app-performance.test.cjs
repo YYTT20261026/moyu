@@ -198,7 +198,8 @@ test('macOS 宿主遮挡降帧：快速轮询、动画结束补测、解除时�
 test('macOS 宿主锁屏休眠冻结渲染：停掉宿主定时器并监听分布式锁屏通知',()=>{
   const mac=fs.readFileSync(require.resolve('../native/macos/main.swift'),'utf8');
   assert.match(mac,/private var screenLocked = false/,'需要独立的锁屏状态');
-  assert.match(mac,/private var frozen: Bool \{ screensAsleep \|\| screenLocked \}/,'锁屏与休眠统一为冻结条件');
+  assert.match(mac,/return screensAsleep \|\| screenLocked/,'锁屏与休眠统一为冻结条件');
+  assert.match(mac,/BICHI_SELFTEST_UNLOCK[\s\S]{0,160}return false/,'自检可在锁屏会话下解除冻结，正常用户仍按锁屏冻结');
   assert.match(mac,/NSNotification\.Name\("com\.apple\.screenIsLocked"\)/,'须监听分布式锁屏通知：sessionDidResignActive 不覆盖锁屏');
   assert.match(mac,/NSNotification\.Name\("com\.apple\.screenIsUnlocked"\)/,'解锁要恢复');
   assert.match(mac,/private func applyFrozen\(\)/,'冻结入口须统一处理');

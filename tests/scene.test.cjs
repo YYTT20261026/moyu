@@ -157,3 +157,21 @@ test('大雨偶有闪电，闪光后发出雷声事件；小雨与晴天没有',
   for (let i = 0; i < 30 * 120; i++) calm.update(1 / 30, { ...base, weather: 'rain', rainAmount: .3 });
   assert.equal(calm.events.length, 0);
 });
+
+test('仙池水面天光只补足到下限，雨雪多云不再被放大成灰白一片', () => {
+  // dt=undefined 时 setLook 直接拷贝目标值，便于断言设定值。
+  const skyOf = (season, weather) => {
+    const scene = pond(); scene.setSeason(season);
+    scene.setLook(weather, false, undefined, base, undefined);
+    return scene.look.skyK;
+  };
+  const xianSunny = skyOf('xian', 'sunny');
+  assert.ok(Math.abs(xianSunny - .09) < 1e-6, `仙池晴天补到 .09，实测 ${xianSunny}`);
+  // 雨雪多云基线本就更高，不再是原来 2.2×+.035 的 .3 上下。
+  for (const weather of ['cloudy', 'rain', 'snow']) {
+    const v = skyOf('xian', weather);
+    assert.ok(v < .2, `仙池${weather}不该灰白一片，实测 ${v.toFixed(3)}`);
+  }
+  // 其它场景（四季）不受影响：晴天 skyK 仍是原始 .025。
+  assert.ok(Math.abs(skyOf('spring', 'sunny') - .025) < 1e-6, '四季场景保持原样');
+});

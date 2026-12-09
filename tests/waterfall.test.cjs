@@ -151,3 +151,16 @@ test('导出格式：一片 poly + dir 两点，能被校验器接受', () => {
   assert.throws(() => core.validatePondMaps({ ...core.POND_MAPS,
     dragon: { ...map, flow: [{ poly: flow[0].poly, dir: 'up' }] } }), '旧 dir 字符串不再被接受');
 });
+
+test('透视控制点允许在画布之外，但仍受宽松限位约束', () => {
+  assert.ok(core.PERSP_BOUND && core.PERSP_BOUND.min < 0 && core.PERSP_BOUND.max > 1, '须有画布外的宽松限位');
+  const base = core.POND_MAPS.xian;
+  const outside = { vanish: [.5, -1.2], near: [[-.5, 1.4], [1.6, 1.2]] };
+  assert.equal(core.validatePondMaps({ ...core.POND_MAPS, xian: { ...base, perspective: outside } }), true);
+  // depthAt 对画布外的消失点仍能给出合理的远近，不出现 NaN 或越界。
+  const t = core.depthAt({ perspective: outside }, .5, .9);
+  assert.ok(Number.isFinite(t) && t >= 0 && t <= 1, `远近须在 [0,1]，实测 ${t}`);
+  // 超出限位太远应被拒绝，避免分母失控。
+  assert.throws(() => core.validatePondMaps({ ...core.POND_MAPS,
+    xian: { ...base, perspective: { vanish: [.5, -9], near: [[0, 1], [1, 1]] } } }), /perspective lines/);
+});

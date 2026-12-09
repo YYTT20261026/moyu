@@ -245,7 +245,7 @@ test('波纹复用同一 Float32Array，超过 24 个扰动保持批次、顺序
     const expected = new Float32Array(96), squash = new Float32Array(24).fill(1);
     drops.slice(batch * 24, batch * 24 + 24).forEach((d, i) => {
       const view = core.surfaceView(d[1] / 720), sized = d[2] * view.k, r = Math.max(sized, minR);
-      expected.set([d[0] / 1280, 1 - d[1] / 720, r / 720, d[3] * Math.min(1, sized / r + .25)], i * 4);
+      expected.set([d[0] / 1280, 1 - d[1] / 720, r / 720, d[3] * Math.min(1, sized / r + .25) * .5], i * 4);
       squash[i] = view.squash;
     });
     assert.deepEqual(uploads[batch].values, Array.from(expected));
@@ -275,6 +275,27 @@ test('sprite 四角临时数组复用仍保留原坐标、UV 和三角形索引�
   }
   assert.deepEqual(actual, Array.from(new Float32Array(expected)));
   assert.deepEqual(mock.bufferUploads.find(u => u.target === mock.gl.ELEMENT_ARRAY_BUFFER).values, [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+  renderer.dispose(); assertReleased(mock);
+});
+
+test('水面波纹场按场景透视线上传消失点与跨度，随远近缩放波长', () => {
+  const glSource = fs.readFileSync(require.resolve('../gl.js'), 'utf8');
+  // 着色器里必须真的用 depth 缩放波纹采样频率和振幅，而不是只传一个没用的 uniform。
+  assert.match(glSource, /float t = pondDepth\(vUv\)/, '波纹场读取当前像素的远近');
+  assert.match(glSource, /float waveScale = mix\(1\.9, \.75, t\)/, '远处波纹密、近处疏');
+  assert.match(glSource, /vec2 wpx = px \* waveScale/, '波纹采样坐标按远近缩放');
+  const mock = setup(), renderer = mock.create(); renderer.resize(1280, 720, 1, 'high');
+  // 标注器导出的 UV：y 向下。消失点 (.5,.25)，近端中点 y=.75 → 跨度 .5。
+  renderer.setPerspective({ vanish: [.5, .25], near: [[0, .8], [1, .7]] });
+  renderer.render(0, 1 / 60, env);
+  // 转成 GL uv：vy=1-.25=.75，my=1-.75=.25，span=|.25-.75|=.5，最后一项为启用标志。
+  const upload = mock.uniformUploads.filter(u => u.name === 'uPersp').at(-1);
+  assert.ok(upload, '须上传 uPersp');
+  assert.deepEqual(upload.values.map(v => +v.toFixed(4)), [.5, .75, .25, .5]);
+  assert.equal(mock.calls.filter(c => c[0] === 'uniform1f' && c[1] === 'uPerspOn').at(-1)[2], 1);
+  // 没有透视线的场景退回默认，关闭 warp，保持加这层之前的表现。
+  renderer.setPerspective(null); renderer.render(1, 1 / 60, env);
+  assert.equal(mock.calls.filter(c => c[0] === 'uniform1f' && c[1] === 'uPerspOn').at(-1)[2], 0);
   renderer.dispose(); assertReleased(mock);
 });
 

@@ -4,6 +4,34 @@ const $=s=>document.querySelector(s);
 // Object.hasOwn is Chrome 93; the pond still runs on WebViews older than that, so ownership is asked
 // the long way round.
 const has=(object,key)=>Object.prototype.hasOwnProperty.call(object,key);
+// 标注器实时预览：拖动等深线时热替换该场景 map 的 perspective。
+// scene 持有 POND_MAPS[season] 的引用，下一帧 surfaceDepth() 就会用新的线，鱼和波纹立刻跟着变。
+// d.nearGain / d.farScale 是标注器里调的近端放大增量与远端基准，直接覆盖场景实例属性，下一帧画鱼就生效。
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('message', e => {
+  const d = e.data;
+  if (!d || d.type !== 'pond-perspective-preview' || !d.season || !d.perspective) return;
+  const maps = PondCore.POND_MAPS, map = maps && maps[d.season];
+  if (!map) return;
+  const p = d.perspective;
+  const uv = q => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite);
+  if (!uv(p.vanish) || !Array.isArray(p.near) || p.near.length !== 2 || !p.near.every(uv)) return;
+  // 透视点允许在画布外（消失点常落在画面外），按宽松限位收一下即可，不压回 [0,1]。
+  const b = PondCore.PERSP_BOUND || { min: 0, max: 1 }, lim = v => clamp(v, b.min, b.max);
+  map.perspective = {
+    vanish: p.vanish.map(lim),
+    near: p.near.map(q => q.map(lim))
+  };
+  if (typeof scene !== 'undefined' && scene && scene.season === d.season) {
+    scene.map = map;
+    if (Number.isFinite(d.nearGain)) scene.nearGain = clamp(d.nearGain, .2, .52);
+    if (Number.isFinite(d.farScale)) scene.farScale = clamp(d.farScale, .3, .7);
+  }
+  // 正片叠底融合强度：标注器拖动滑块时实时改 renderer，下一帧鱼龟就跟着变。
+  if (typeof renderer !== 'undefined' && renderer && typeof renderer.setBlend === 'function'
+      && (Number.isFinite(d.blendK) || Number.isFinite(d.blendNear) || Number.isFinite(d.blendFar))) {
+    renderer.setBlend(d.blendK, d.blendNear, d.blendFar);
+  }
+});
 // A koi's temperament, shown next to its name on the appetite board (see TEMPER_TRAITS in core.js).
 const TEMPER_LABEL={greedy:'贪',timid:'怯',loner:'独',tame:'亲'};
 const TEMPER_NAME={greedy:'贪吃 · 总第一个冲到食',timid:'胆小 · 一点动静就躲开',loner:'独行 · 喜欢自己待着',tame:'亲人 · 爱凑在鱼群里'};
@@ -32,7 +60,7 @@ const icon=n=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]||
 function icons(root=document){root.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));}
 icons();
 let saved=null;try{saved=sanitizeSave(JSON.parse(localStorage.getItem('bichi-pond-v1')??localStorage.getItem('xitan-pond-v1')??localStorage.getItem('bitan-pond-v1')));}catch{}
-const defaults={season:'dragon',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,angler:true,names:false,chat:false,quality:'high',autoDowngrade:true,displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false,cardHidden:false,cardPos:null};
+const defaults={season:'xian',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,angler:true,names:false,chat:false,quality:'high',autoDowngrade:true,displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false,cardHidden:false,cardPos:null};
 const settings={...defaults};
 // Copy valid values from a stored settings object (this page's save, or one written by another window).
 function readSettings(src){for(const key of ['turtles','crabs','butterflies','angler','names','chat','autoDowngrade','autoWeather','night','feedMode','sfx','water','weatherSound','soundOn'])if(typeof src[key]==='boolean')settings[key]=src[key];
@@ -148,10 +176,13 @@ function trimBackgroundCache(){
 // 龙门没有静帧可读了，但遮罩仍按 4K 底图的分辨率生成（半分辨率 = 1920×1080），岸线、石头、
 // 前景遮挡的边缘精度和以前逐像素一致。
 const DRAGON_BED=[3840,2160];
+// Scenes whose pond bed is a looping clip instead of a still painting.
+const VIDEO_SCENES = new Set(['dragon','xian']);
+const isVideoScene = season => VIDEO_SCENES.has(season);
 function backgroundMask(season,image){
   if(!backgroundMasks.has(season)){
-    const [w,h]=season==='dragon'?DRAGON_BED:[image.naturalWidth||image.width,image.naturalHeight||image.height];
-    backgroundMasks.set(season,PondScene.floatMask(w,h,season,season==='dragon'?null:image));
+    const [w,h]=isVideoScene(season)?DRAGON_BED:[image.naturalWidth||image.width,image.naturalHeight||image.height];
+    backgroundMasks.set(season,PondScene.floatMask(w,h,season,isVideoScene(season)?null:image));
   }
   return backgroundMasks.get(season);
 }
@@ -160,7 +191,9 @@ function backgroundMask(season,image){
 // rev stamps the last change a person made (settings, names, fish added or let go); eating only bumps counts, which merge.
 const editSignature=()=>JSON.stringify([settings,simulation.fish.map(f=>[f.id,f.name,f.palette,f.size,f.seed,marksHash(f.marks)])]);
 let rev=Number(saved?.rev)||0,editSig=editSignature();
-function persist(){const sig=editSignature();if(sig!==editSig)rev=Date.now();editSig=sig;
+// Two edits inside the same millisecond must not share a revision: another page compares
+// revisions with `>` and would ignore the later save, leaving its settings stale.
+function persist(){const sig=editSignature();if(sig!==editSig)rev=Math.max(Date.now(),(Number(rev)||0)+1);editSig=sig;
   // Who each koi swims beside is only known to a running pond; record it so a panel can show it too.
   if(simulation.bonds&&simulation.bonds.size)for(const f of simulation.fish){const b=simulation.bestFriend(f);f.friend=b?b.id:null;}
   // Pellets eaten since the last save go into today's tally; only the last seven days are kept.
@@ -267,51 +300,49 @@ let mediaReadable = null;
 // file:// 下本地 mp4 贴不上纹理，但同源的 data URL 可以（实测播放、贴图、读回都通过）。
 // 按需加载，别在启动时就把 6MB 字符串塞进主线程。
 let embeddedVideoPromise = null;
+// 上次下发给渲染器的透视对象；renderer 重建或场景切换时置空，确保重新下发。
+let lastPerspective = null;
 function layoutDragonFalls() {
-  if (!dragonVideo) dragonVideo = document.querySelector('#dragon-video');
-  if (!dragonVideo) return;
-  const on = settings.season === 'dragon';
-  if (!dragonVideo.play || !dragonVideo.pause) return; // headless test stubs
-  if (on) {
-    // 桌面客户端是 file://：本地 mp4 贴不上 WebGL 纹理，而同目录的图片能不能读回并不能
-    // 可靠预测视频的贴图结果。只要探测出现一次 true，底图就会静帧。这里不再看探测，
-    // file:// 一律用同源内嵌视频；加载失败才退回原来的静帧兜底。
+  if (!dragonVideo) dragonVideo = document.querySelector?.('#dragon-video') || null;
+  const xianVideo = document.querySelector?.('#xian-video') || null;
+  if (!dragonVideo && !xianVideo) return;
+  const season = settings.season;
+  const activeSeason = season === 'dragon' || season === 'xian' ? season : null;
+  let active = null;
+  // Both clips stay alive so switching between the two video scenes never has to decode from cold.
+  for (const [scene, video] of [['dragon', dragonVideo], ['xian', xianVideo]]) {
+    if (!video || !video.play || !video.pause) continue; // headless test stubs
+    if (scene !== activeSeason) { video.pause(); continue; }
+    active = video;
+    // 桌面客户端是 file://：本地 mp4 贴不上 WebGL 纹理，file:// 一律用同源内嵌视频；
+    // 加载失败才退回静帧兜底。http(s) 下仍直接读 assets 里的 mp4。
     if (location.protocol === 'file:') {
-      if (dragonVideo.dataset.embedded === '1' && dragonVideo.getAttribute('src')) {
-        const again = dragonVideo.play();
+      if (video.dataset.embedded === '1' && video.getAttribute('src')) {
+        const again = video.play();
         if (again && again.catch) again.catch(() => {});
-        if (renderer && renderer.setVideoBed) renderer.setVideoBed(dragonVideo);
-        return;
+        if (renderer && renderer.setVideoBed) renderer.setVideoBed(video);
+        continue;
       }
-      loadEmbeddedVideo().then(src => {
-        if (!src || settings.season !== 'dragon' || location.protocol !== 'file:') return;
-        dragonVideo.dataset.embedded = '1';
-        dragonVideo.src = src;
-        dragonVideo.preload = 'auto';
-        dragonVideo.load();
-        const p = dragonVideo.play();
+      loadEmbeddedVideo(scene).then(src => {
+        if (!src || settings.season !== scene || location.protocol !== 'file:') return;
+        video.dataset.embedded = '1';
+        video.src = src;
+        video.preload = 'auto';
+        video.load();
+        const p = video.play();
         if (p && p.catch) p.catch(() => {});
-        if (renderer && renderer.setVideoBed) renderer.setVideoBed(dragonVideo);
+        if (renderer && renderer.setVideoBed) renderer.setVideoBed(video);
       });
-      return;
+      continue;
     }
-    // http(s) 上没有跨源问题：探测没完成前先别挂源，免得白下一遍再回过头发现用不上。
-    if (mediaReadable !== true) {
-      dragonVideo.pause();
-      return;
-    }
-    const src = dragonVideo.dataset.src;
-    if (src && !dragonVideo.getAttribute('src')) {
-      dragonVideo.src = src;
-      dragonVideo.preload = 'auto';
-    }
-    const p = dragonVideo.play();
+    if (mediaReadable !== true) { video.pause(); continue; }
+    const src = video.dataset.src;
+    if (src && !video.getAttribute('src')) { video.src = src; video.preload = 'auto'; }
+    const p = video.play();
     if (p && p.catch) p.catch(() => {});
-    if (renderer && renderer.setVideoBed) renderer.setVideoBed(dragonVideo);
-  } else {
-    dragonVideo.pause();
-    if (renderer && renderer.setVideoBed) renderer.setVideoBed(null);
+    if (renderer && renderer.setVideoBed) renderer.setVideoBed(video);
   }
+  if (!active && renderer && renderer.setVideoBed) renderer.setVideoBed(null);
 }
 function pondDpr(){return settings.quality==='eco'?1:Math.max(1,Math.min(devicePixelRatio||1,3)*perf.scales[perf.level]);}
 function resize(){
@@ -425,6 +456,7 @@ function createPond(){
   },backgroundMask(backgroundSeason,bedImage),{width:POND_MAP.width,height:POND_MAP.height},force2D,
     {w:width,h:height,dpr:pondDpr(),quality:settings.quality,displayMode:settings.displayMode});
   renderer=next;
+  lastPerspective=null;
   if(!next){toast('当前浏览器无法绘制池塘');return;}
   if(next.canvas!==canvas){canvas=next.canvas;bindCanvas();}
   document.body.classList.toggle('gl-pending',next.kind==='webgl2');
@@ -497,9 +529,10 @@ function frame(now){
   // the static CSS painting until the host reports the page visible again (which some hosts never do).
   if(document.hidden&&pondFrameReady)return;time+=dt;
   // WebView 偶尔会把循环视频暂停掉；每秒无声地重新拉一次，底图就不会停成静帧。
-  if(settings.season==='dragon'&&dragonVideo&&dragonVideo.paused&&!document.hidden&&time>=(dragonVideo.dataset.resumeAt||0)){
-    dragonVideo.dataset.resumeAt=time+1;
-    const again=dragonVideo.play();if(again&&again.catch)again.catch(()=>{});
+  const bedVideo = settings.season === 'xian' ? (document.querySelector?.('#xian-video') || null) : dragonVideo;
+  if((settings.season==='dragon'||settings.season==='xian')&&bedVideo&&bedVideo.paused&&!document.hidden&&time>=(bedVideo.dataset.resumeAt||0)){
+    bedVideo.dataset.resumeAt=time+1;
+    const again=bedVideo.play();if(again&&again.catch)again.catch(()=>{});
   }
   // Judge smoothness by the median frame interval, ignoring scheduling gaps from app switches and
   // window animations. A wallpaper is covered most of its life; those gaps must not cost it sharpness.
@@ -514,6 +547,10 @@ function frame(now){
   const sceneEvents=scene.events;
   for(let i=0;i<sceneEvents.length;i++){const e=sceneEvents[i];if(e.type==='thunder'){simulation.dive();sound.thunderAfter(e.delay,e.strength);}}
   sceneEvents.length=0;
+  // 水面波纹场跟着当前场景的透视线走；标注器实时预览改的是同一个 perspective 对象，
+  // 所以按引用比较即可，切换场景或拖动透视点时都会重新下发。
+  const persp=scene.map&&scene.map.perspective;
+  if(persp!==lastPerspective&&renderer.setPerspective){renderer.setPerspective(persp);lastPerspective=persp;}
   let rendered;
   try{scene.draw(settings);rendered=renderer.render(time,dt,scene.look);}
   catch(error){recoverRenderer(error);return;}
@@ -542,18 +579,20 @@ function loadEmbeddedBeds(){
 }
 // 与内嵌底图同理：把 mp4 以 data URL 内嵌成同源资源，file:// 下也能贴纹理、能播。
 // 只在龙门且本地媒体判跨源时才加载那 6MB 脚本，http(s) 下仍直接走 assets/ 的视频文件。
-function loadEmbeddedVideo(){
-  if(window.POND_DRAGON_VIDEO)return Promise.resolve(window.POND_DRAGON_VIDEO);
+function loadEmbeddedVideo(season='dragon'){
+  const key=season==='xian'?'POND_XIAN_VIDEO':'POND_DRAGON_VIDEO';
+  if(window[key])return Promise.resolve(window[key]);
   if(location.protocol!=='file:')return Promise.resolve(null);
-  if(embeddedVideoPromise)return embeddedVideoPromise;
-  embeddedVideoPromise=new Promise(resolve=>{
+  const pendingKey=season==='xian'?'__pondXianVideoPromise':'__pondDragonVideoPromise';
+  if(window[pendingKey])return window[pendingKey];
+  window[pendingKey]=new Promise(resolve=>{
     const el=document.createElement('script');
-    el.src='assets/dragon-video.js';el.async=true;
-    el.onload=()=>resolve(window.POND_DRAGON_VIDEO||null);
-    el.onerror=()=>{console.warn('embedded dragon video unavailable; keeping the still bed');resolve(null);};
+    el.src=`assets/${season}-video.js`;el.async=true;
+    el.onload=()=>resolve(window[key]||null);
+    el.onerror=()=>{console.warn(`embedded ${season} video unavailable; keeping the still bed`);resolve(null);};
     (document.head||document.documentElement).appendChild(el);
   });
-  return embeddedVideoPromise;
+  return window[pendingKey];
 }
 // 龙门这一场的底图是视频，静帧只在视频出第一帧之前垫一下；它的像素对水面遮罩的贡献实测是
 // 207 万像素里的 179 个（0.009%），等于没有。那张 8.2MB 的 4K PNG 因此不再下载。
@@ -584,7 +623,7 @@ function dragonBedImage(){
 }
 function loadBackground(season){
   if(!backgroundCache.has(season)){
-    const path=season==='dragon'?SEASONS.dragon.thumbnail:SEASONS[season].image;
+    const path=(season==='dragon'||season==='xian')?SEASONS[season].thumbnail:SEASONS[season].image;
     const load=src=>new Promise((resolve,reject)=>{
       const image=new Image();image.decoding='async';
       image.onload=async()=>{try{if(image.decode)await image.decode();resolve(image);}catch(error){reject(error);}};
@@ -634,7 +673,7 @@ async function syncSeason(){
     const image=await loadBackground(season);
     if(appDisposed||request!==seasonRequest){trimBackgroundCache();return;}
     bedImage=image;backgroundSeason=season;pendingSeason=null;
-    $('.pond-bed').style.backgroundImage=`url("${season==='dragon'?SEASONS.dragon.thumbnail:SEASONS[season].image}")`;
+    $('.pond-bed').style.backgroundImage=`url("${(season==='dragon'||season==='xian')?SEASONS[season].thumbnail:SEASONS[season].image}")`;
     document.body.dataset.season=season;$('#season-label').textContent=SEASONS[season].title;
     if(renderer){
       try{renderer.setBackground(image,backgroundMask(season,image),lightBackdrops);}
@@ -1062,7 +1101,7 @@ simulation.fish.splice(i,1);simulation.fish.forEach((g,j)=>{if(j>=i)g.spriteRead
 // With decoding="async" WebKit repaints a picture it has not decoded yet as an empty box and fills it
 // in later; a panel opened or re-rendered while the pond was preparing its artwork sometimes kept
 // four empty boxes. A 320×180 JPEG decodes in place in about a millisecond, so nothing is gained by waiting.
-function renderWeather(){$('#panel-content').innerHTML=`<p class="description">春看繁花，夏听蝉鸣，秋赏红叶，冬候落雪。</p><h3 class="season-heading">池塘四季</h3><div class="season-options" role="group" aria-label="池塘季节">${Object.entries(SEASONS).map(([v,s])=>`<button type="button" class="season-option ${settings.season===v?'selected':''}" data-season="${v}" aria-label="${s.name}季" aria-pressed="${settings.season===v}"><img src="${s.thumbnail}" alt="" decoding="sync"/><span>${s.name}</span><small>${s.title}</small></button>`).join('')}</div><p class="small-note season-note" id="season-note" role="status">${pendingSeason?'正在切换景色…':'切换季节会换上对应景色与天气，晴雨仍可单独调整。'}</p><h3>此刻天气</h3><div class="weather-options">${[['sunny','晴日','sun'],['cloudy','多云','cloudy'],['rain','下雨','rain'],['snow','落雪','snow']].map(([v,n,i])=>`<button class="weather-option ${settings.weather===v?'selected':''}" data-weather="${v}" aria-pressed="${settings.weather===v}">${icon(i)}<span>${n}</span></button>`).join('')}</div><div class="setting-row"><div>雨量<small id="rain-note">${rainLabel()} · 下雨时生效，跟随城市天气时自动调整</small></div><input id="rain-amount" type="range" aria-label="雨量" min="0" max="1" step="0.05" value="${settings.rainAmount}"/></div><div class="setting-row"><div>雪量<small id="snow-note">${snowLabel()} · 落雪时生效，岸边会渐渐积雪</small></div><input id="snow-amount" type="range" aria-label="雪量" min="0" max="1" step="0.05" value="${settings.snowAmount}"/></div><div class="setting-row"><div>月下观鱼<small>夜色里，池中倒映今夜的月亮；跟随城市天气时，按当地日落慢慢入夜</small></div><input id="night" type="checkbox" aria-label="月下观鱼" ${settings.night?'checked':''}/></div><div class="setting-row"><div>跟随城市天气<small>每 15 分钟同步当地季节、晴雨雪与日出日落</small></div><input id="auto-weather" type="checkbox" aria-label="跟随城市天气" ${settings.autoWeather?'checked':''}/></div><h3>城市天气</h3><form id="city-form" class="form-row"><input id="city-input" aria-label="城市名称" type="text" maxlength="80" placeholder="输入城市，如北京、杭州、Shanghai" required/><button class="secondary" type="submit">查询</button></form><div id="city-results" class="city-results" aria-live="polite"></div><div class="weather-info" id="weather-info"></div><div class="weather-retry-row"><button type="button" class="edit-fish" id="weather-retry" hidden>重新获取天气</button></div><p class="dialog-footer">城市查询仅发送城市名称，天气查询使用所选城市坐标。<br>天气数据由 <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> 提供，无需 API 密钥。</p>`;
+function renderWeather(){$('#panel-content').innerHTML=`<p class="description">春看繁花，夏听蝉鸣，秋赏红叶，冬候落雪，仙池独坐云雾间。</p><h3 class="season-heading">池塘四季</h3><div class="season-options" role="group" aria-label="池塘季节">${Object.entries(SEASONS).map(([v,s])=>`<button type="button" class="season-option ${settings.season===v?'selected':''}" data-season="${v}" aria-label="${s.name}季" aria-pressed="${settings.season===v}"><img src="${s.thumbnail}" alt="" decoding="sync"/><span>${s.name}</span><small>${s.title}</small></button>`).join('')}</div><p class="small-note season-note" id="season-note" role="status">${pendingSeason?'正在切换景色…':'切换季节会换上对应景色与天气，晴雨仍可单独调整。'}</p><h3>此刻天气</h3><div class="weather-options">${[['sunny','晴日','sun'],['cloudy','多云','cloudy'],['rain','下雨','rain'],['snow','落雪','snow']].map(([v,n,i])=>`<button class="weather-option ${settings.weather===v?'selected':''}" data-weather="${v}" aria-pressed="${settings.weather===v}">${icon(i)}<span>${n}</span></button>`).join('')}</div><div class="setting-row"><div>雨量<small id="rain-note">${rainLabel()} · 下雨时生效，跟随城市天气时自动调整</small></div><input id="rain-amount" type="range" aria-label="雨量" min="0" max="1" step="0.05" value="${settings.rainAmount}"/></div><div class="setting-row"><div>雪量<small id="snow-note">${snowLabel()} · 落雪时生效，岸边会渐渐积雪</small></div><input id="snow-amount" type="range" aria-label="雪量" min="0" max="1" step="0.05" value="${settings.snowAmount}"/></div><div class="setting-row"><div>月下观鱼<small>夜色里，池中倒映今夜的月亮；跟随城市天气时，按当地日落慢慢入夜</small></div><input id="night" type="checkbox" aria-label="月下观鱼" ${settings.night?'checked':''}/></div><div class="setting-row"><div>跟随城市天气<small>每 15 分钟同步当地季节、晴雨雪与日出日落</small></div><input id="auto-weather" type="checkbox" aria-label="跟随城市天气" ${settings.autoWeather?'checked':''}/></div><h3>城市天气</h3><form id="city-form" class="form-row"><input id="city-input" aria-label="城市名称" type="text" maxlength="80" placeholder="输入城市，如北京、杭州、Shanghai" required/><button class="secondary" type="submit">查询</button></form><div id="city-results" class="city-results" aria-live="polite"></div><div class="weather-info" id="weather-info"></div><div class="weather-retry-row"><button type="button" class="edit-fish" id="weather-retry" hidden>重新获取天气</button></div><p class="dialog-footer">城市查询仅发送城市名称，天气查询使用所选城市坐标。<br>天气数据由 <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> 提供，无需 API 密钥。</p>`;
   updateWeatherInfo();$('#panel-content').querySelectorAll('[data-season]').forEach(b=>b.addEventListener('click',()=>selectSeason(b.dataset.season)));$('#panel-content').querySelectorAll('[data-weather]').forEach(b=>b.addEventListener('click',()=>{settings.weather=b.dataset.weather;settings.autoWeather=false;weatherRequest++;persist();applyWeather();renderWeather();}));$('#night').addEventListener('change',e=>{settings.night=e.target.checked;applyWeather();persist();if(settings.autoWeather&&sunTimes)toast(e.target.checked?'已手动进入月下观鱼；下一次日出后会自动回到白天':'已手动回到白天；下一次日落时会自动入夜');});$('#rain-amount').addEventListener('input',e=>{settings.rainAmount=Number(e.target.value);$('#rain-note').firstChild.textContent=`${rainLabel()} · 下雨时生效，跟随城市天气时自动调整`;applyWeather();scheduleSave();});$('#snow-amount').addEventListener('input',e=>{settings.snowAmount=Number(e.target.value);$('#snow-note').firstChild.textContent=`${snowLabel()} · 落雪时生效，岸边会渐渐积雪`;applyWeather();scheduleSave();});$('#auto-weather').addEventListener('change',e=>{if(e.target.checked&&!settings.location){e.target.checked=false;toast('先查询并选择一个城市');$('#city-input').focus();return;}settings.autoWeather=e.target.checked;if(!settings.autoWeather)weatherRequest++;else{weatherFailures=0;weatherError=null;clearTimeout(weatherRetryTimer);weatherRetryTimer=0;}persist();applyWeather();if(settings.autoWeather)fetchWeather(true);updateWeatherInfo();});$('#city-form').addEventListener('submit',searchCity);
   // The sync can always be re-asked by hand: a network that fails once tends to fail again, and waiting
   // for the quarter-hour poll is a poor answer to "it did not work just now".
@@ -1360,7 +1399,9 @@ window.pondControl={
   set(o={}){if(has(SEASONS,o.season))selectSeason(o.season);if(['sunny','cloudy','rain','snow'].includes(o.weather)){settings.weather=o.weather;settings.autoWeather=false;weatherRequest++;}if(typeof o.night==='boolean')settings.night=o.night;if(typeof o.feedMode==='boolean')setFeedMode(o.feedMode);if(typeof o.soundOn==='boolean'){settings.soundOn=o.soundOn;syncSound();}if(typeof o.zen==='boolean')setZen(o.zen);if(typeof o.cardCollapsed==='boolean')setCardCollapsed(o.cardCollapsed);if(typeof o.cardHidden==='boolean')setCardHidden(o.cardHidden);if(typeof o.find==='string'&&scene)scene.highlight={id:o.find,until:scene.time+5};applyWeather();persist();if(activePanel==='weather')renderWeather();return this.state();},
   pause(value){setPausedState(value);return this.state();},
   toggleCard(){setCardHidden(!cardHidden,true);persist();return this.state();},
-  state(){return{season:settings.season,weather:settings.weather,night:settings.night,autoWeather:settings.autoWeather,feedMode,soundOn:panelMode?settings.soundOn:sound.active,paused,cardCollapsed:cardFolded,cardHidden};}
+  state(){return{season:settings.season,weather:settings.weather,night:settings.night,autoWeather:settings.autoWeather,feedMode,soundOn:panelMode?settings.soundOn:sound.active,paused,cardCollapsed:cardFolded,cardHidden,
+    // 画质诊断：宿主可据此确认实际渲染分辨率是否被自动降质压低。
+    quality:settings.quality,autoDowngrade:settings.autoDowngrade,perfLevel:perf.level,dpr,canvas:renderer&&renderer.canvas?[renderer.canvas.width,renderer.canvas.height]:null,screen:[innerWidth,innerHeight],devicePixelRatio};}
 };
 window.__pondDebug={get scene(){return scene},get simulation(){return simulation},get renderer(){return renderer}};
 // macOS 宿主在别的应用做窗口动画时会短暂收不到 rAF。给它一个时钟读数和一条强制走一帧的路：

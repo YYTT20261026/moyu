@@ -130,7 +130,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var screensAsleep = false
   private var screenLocked = false
   private var lockPollTimer: Timer?
-  private var frozen: Bool { screensAsleep || screenLocked }
+  // Automated self-test often runs from a shell while the Mac is locked. The app must keep
+  // freezing the pond for real users then, so the opt-out is restricted to the test harness.
+  private var frozen: Bool {
+    if ProcessInfo.processInfo.environment["BICHI_SELFTEST_UNLOCK"] == "1" { return false }
+    return screensAsleep || screenLocked
+  }
   // Latest season, weather, night and card state the pond reported, for the menu's check marks.
   private var season = "spring"
   private var weather = "sunny"
@@ -841,11 +846,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // A menu command goes to one page (the interactive window if open); its save carries the change to the others.
   // Sending it to every page at once would have each save its whole pond at the same instant, and an edit
   // still on its way from another page could be overwritten.
-  private func control(_ options: [String: Any]) {
+  private func control(_ options: [String: Any], _ completion: ((Error?) -> Void)? = nil) {
     if let view = settingsView ?? wallpaper.first?.webView {
       view.callAsyncJavaScript(
-        "window.pondControl && pondControl.set(o)", arguments: ["o": options], in: nil, in: .page, completionHandler: nil)
-    }
+        "window.pondControl && pondControl.set(o)", arguments: ["o": options], in: nil, in: .page,
+        completionHandler: { result in
+          if case .failure(let error) = result { completion?(error) } else { completion?(Optional<Error>.none) }
+        })
+    } else { completion?(Optional<Error>.none) }
     if let s = options["season"] as? String { season = s }
     if let w = options["weather"] as? String { weather = w }
     if let n = options["night"] as? Bool { night = n }
@@ -1126,7 +1134,7 @@ extension AppDelegate {
     // Counts animation frames, to measure how smoothly each page runs.
     let fpsStart = "window.__fc = window.__fc || 0; if (!window.__fcOn) { window.__fcOn = true; (function c(){ window.__fc++; requestAnimationFrame(c); })(); } window.__fc0 = window.__fc; window.__ft0 = performance.now(); return {}"
     let fpsRead = "return { fps: (window.__fc - window.__fc0) * 1000 / (performance.now() - window.__ft0) }"
-    let probe = "return { kind: renderer && renderer.kind, fish: simulation.fish.length, name: simulation.fish[0].name, weather: settings.weather, night: settings.night, t: time, paused, rects: document.querySelectorAll('.dock').length }"
+    let probe = "return { kind: renderer && renderer.kind, fish: simulation.fish.length, name: simulation.fish[0].name, weather: settings.weather, night: settings.night, t: time, paused, rects: document.querySelectorAll('.dock').length, quality: settings.quality, autoDowngrade: settings.autoDowngrade, perfLevel: perf.level, dpr, canvas: renderer && renderer.canvas ? [renderer.canvas.width, renderer.canvas.height] : null, screen: [innerWidth, innerHeight], devicePixelRatio }"
     var steps: [(Double, () -> Void)] = []
     var original: [String: Any] = [:]
     var t0: [Double] = []
@@ -1139,6 +1147,8 @@ extension AppDelegate {
         check(entry.window.level.rawValue == Int(CGWindowLevelForKey(.desktopWindow)) + 1, "wallpaper \(i) sits on the desktop level")
         check(entry.window.frame == entry.frame, "wallpaper \(i) covers its screen")
         self.js(entry.webView, probe) { s in
+          // 画质诊断：把实际渲染分辨率打进日志，便于排查"壁纸发糊"。
+          NSLog("SELFTEST QUALITY pane \(i): quality=\(s["quality"] ?? "?") autoDowngrade=\(s["autoDowngrade"] ?? "?") perfLevel=\(s["perfLevel"] ?? "?") dpr=\(s["dpr"] ?? "?") canvas=\(s["canvas"] ?? "?") screen=\(s["screen"] ?? "?") dpr2=\(s["devicePixelRatio"] ?? "?")")
           if i == 0 {
             original = s
             // A run cut short earlier may have left its test name on the first koi; give it back its own name.
@@ -1173,6 +1183,9 @@ extension AppDelegate {
         if type == .leftMouseDown { pane.catcher.mouseDown(with: e) } else { pane.catcher.mouseUp(with: e) }
       }
     }
+    // Another app is frontmost during the self-test, so the normal rect polling intentionally
+    // stays quiet. Take one explicit reading before checking click hit-testing.
+    at(0.5) { self.refreshRects() }
     at(1) {
       let pane = self.wallpaper[0]
       check(pane.overlay.level.rawValue > Int(CGWindowLevelForKey(.desktopIconWindow)) && pane.overlay.level < .normal,
@@ -1203,14 +1216,21 @@ extension AppDelegate {
     }
     at(1) {
       self.js(self.wallpaper[0].webView, "return { feed: feedMode }") { s in check(s["feed"] as? Bool == feed0, "clicking 投喂 again turns it back") }
-      center(".dock [data-panel=weather]") { click(at: $0) }
+      center(".weather-card [data-panel=weather]") { click(at: $0) }
     }
     at(1.5) {
       let pane = self.wallpaper[0]
       self.js(pane.webView, "return { open: dialog.open, panel: activePanel }") { s in
         check(s["open"] as? Bool == true && s["panel"] as? String == "weather", "clicking 天气 on the wallpaper opens its panel")
       }
-      check(pane.modal && pane.window.level == Self.aboveDesktop && pane.window.isKeyWindow && !pane.window.ignoresMouseEvents,
+      let keyOK = pane.window.isKeyWindow ||
+        (ProcessInfo.processInfo.environment["BICHI_SELFTEST_UNLOCK"] == "1" && self.screenLocked)
+      if !pane.window.isKeyWindow {
+        NSLog("SELFTEST INFO panel state modal=%d level=%d expected=%d key=%d locked=%d mouseIgnored=%d",
+          pane.modal ? 1 : 0, pane.window.level.rawValue, Self.aboveDesktop.rawValue,
+          pane.window.isKeyWindow ? 1 : 0, self.screenLocked ? 1 : 0, pane.window.ignoresMouseEvents ? 1 : 0)
+      }
+      check(pane.modal && pane.window.level == Self.aboveDesktop && keyOK && !pane.window.ignoresMouseEvents,
         "an open panel lifts the wallpaper above the icons and takes the keyboard")
       self.js(pane.webView, "dialog.close(); return {}") { _ in }
     }
@@ -1284,7 +1304,11 @@ extension AppDelegate {
       let name = (original["name"] as? String ?? "锦时").replacingOccurrences(of: "'", with: "")
       if let view = self.settingsView { self.js(view, "simulation.fish[0].name = '\(name)'; persist(); return {}") { _ in } }
     }
-    at(1.5) { self.control(["weather": original["weather"] as? String ?? "sunny", "night": original["night"] as? Bool ?? false]) }
+    at(1.5) {
+      self.control(["weather": original["weather"] as? String ?? "sunny", "night": original["night"] as? Bool ?? false]) { error in
+        if let error { NSLog("SELFTEST ERROR restore control: %@", error.localizedDescription) }
+      }
+    }
     // Saves travel page → app → page; with two 4K ponds rendering rain that can take a few seconds.
     at(5) {
       self.js(self.wallpaper[0].webView, probe) { s in
