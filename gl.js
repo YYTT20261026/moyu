@@ -596,7 +596,7 @@ void main(){
     if (!gl) return null;
     const resources = { Shader: new Set(), Program: new Set(), Texture: new Set(), Framebuffer: new Set(), Buffer: new Set(), VertexArray: new Set() };
     let lost = false, disposed = false, checkFrame = true, clearState = () => {};
-    const state = { w: 1, h: 1, dpr: 1, quality: 'high', displayMode: 'auto', scene: null, shadow: null, caustic: null, surface: null, cloud: null, sim: [null, null], simW: 1, simH: 1, simAcc: 0, cloudCleared: false, causticFrame: 0, causticDirty: true, videoTexBed: null, videoTexReady: false, persp: [.5, 1, 0, 1, 0], blendK: BLEND_DEFAULT, blendNear: NEAR_BLEND_DEFAULT, blendFar: FAR_BLEND_DEFAULT, bed: { u: [1, 0, 0], v: [0, 1, 0], turn: 0 } };
+    const state = { w: 1, h: 1, dpr: 1, quality: 'high', displayMode: 'auto', scene: null, shadow: null, caustic: null, surface: null, cloud: null, sim: [null, null], simW: 1, simH: 1, simAcc: 0, cloudCleared: false, causticFrame: 0, causticDirty: true, videoTexBed: null, videoTexReady: false, bedHiRes: false, persp: [.5, 1, 0, 1, 0], blendK: BLEND_DEFAULT, blendNear: NEAR_BLEND_DEFAULT, blendFar: FAR_BLEND_DEFAULT, bed: { u: [1, 0, 0], v: [0, 1, 0], turn: 0 } };
     function track(kind, resource) {
       if (!resource) throw Error(`pond ${kind} unavailable`);
       resources[kind].add(resource); return resource;
@@ -877,51 +877,47 @@ void main(){
         : frame && frame.currentTime;
       if (frame && !lost && stampNow !== state.bedStamp) {
         state.bedStamp = stampNow;
-        // Upload at the clip's native resolution. Dragon Gate is 1280×720; the Xian clip is
-        // 3840×2160, so pinning every scene to 1280×720 threw away all of its 4K detail.
-        const vc = state.videoCanvas || (state.videoCanvas = document.createElement('canvas'));
-        const vw = Math.max(2, Math.round(frame.videoWidth || 1280));
-        const vh = Math.max(2, Math.round(frame.videoHeight || 720));
-        if (vc.width !== vw || vc.height !== vh) {
-          vc.width = vw; vc.height = vh;
-          state.videoTexReady = false; // texture storage must be reallocated at the new size
-        }
+        // 默认把所有视频统一降到 1280×720 上传：4K 逐帧上传会吃掉大量 CPU（实测帧率掉一半）。
+        // 用户显式打开“高清视频底图”后才按原生分辨率上传，并直接把 video 交给 WebGL，
+        // 省掉一次 4K 的 2D drawImage。只有循环接缝需要混帧时才临时启用 canvas。
+        const hiRes = !!state.bedHiRes;
+        const vw = hiRes ? Math.max(2, Math.round(frame.videoWidth || 1280)) : 1280;
+        const vh = hiRes ? Math.max(2, Math.round(frame.videoHeight || 720)) : 720;
+        const xf = state.xf;
+        const mix = xf && xf.cur === frame ? (xf.mix || 0) : 0;
+        const seam = xf && xf.cur === frame ? (xf.seam || 0) : 0;
         try {
-          const g = vc.getContext('2d'), xf = state.xf;
-          // Draw over the whole upload canvas. A leftover 960×540 dest rect here leaves the
-          // bottom-right quarter transparent after the texture was enlarged to 1280×720.
-          g.globalAlpha = 1; g.drawImage(frame, 0, 0, vc.width, vc.height);
-          const mix = xf && xf.cur === frame ? (xf.mix || 0) : 0;
-          if (mix > 0 && xf.alt && xf.alt.readyState >= 2) { g.globalAlpha = mix; g.drawImage(xf.alt, 0, 0, vc.width, vc.height); g.globalAlpha = 1; }
-          // 单路循环的尾帧淡入是旁路效果：这块画布/上下文在这台 WebView 里一旦出问题，
-          // 只能让接缝回来，绝不能把整张视频纹理一起弄掉（那会让底图彻底静止）。
-          try {
-            const seam = xf && xf.cur === frame ? (xf.seam || 0) : 0;
-            if (seam > 0 && xf.snap) {
-              g.globalAlpha = Math.min(1, seam / (xf.seamTotal || .55));
-              g.drawImage(xf.snap, 0, 0, vc.width, vc.height);
-            }
-            // 快到片尾时把合成结果存下来，回卷那一帧用的就是真正的最后一帧。
-            // 快照只要半分辨率就够做溶解，少占一半画布内存。
-            if (isFinite(frame.duration) && frame.currentTime > frame.duration - .5) {
-              const snap = xf.snap || (xf.snap = document.createElement('canvas'));
-              if (snap.width !== 640) { snap.width = 640; snap.height = 360; }
-              const sg = snap.getContext('2d');
-              if (sg) { sg.globalAlpha = 1; sg.drawImage(vc, 0, 0, snap.width, snap.height); }
-              else xf.snap = null;
-            }
-          } catch (error) { if (xf) { xf.snap = null; xf.seam = 0; } }
-          g.globalAlpha = 1;
+          // 快到片尾时留一张半分辨率快照，回卷那一帧的单路淡入用的是真正的最后一帧。
+          if (xf && isFinite(frame.duration) && frame.currentTime > frame.duration - .5) {
+            const snap = xf.snap || (xf.snap = document.createElement('canvas'));
+            if (snap.width !== 640) { snap.width = 640; snap.height = 360; }
+            const sg = snap.getContext('2d');
+            if (sg) { sg.globalAlpha = 1; sg.drawImage(frame, 0, 0, snap.width, snap.height); }
+            else xf.snap = null;
+          }
+        } catch (error) { if (xf) { xf.snap = null; xf.seam = 0; } }
+        try {
           gl.bindTexture(gl.TEXTURE_2D, bedTex);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-          // texImage2D 每帧都会重新分配纹理存储；视频宽高固定，第一次分配后用
-          // texSubImage2D 只更新内容，省掉每秒 30 次整块显存申请。
-          if (!state.videoTexReady || state.videoTexBed !== bedTex) {
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, vc.width, vc.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-            state.videoTexBed = bedTex; state.videoTexReady = true;
+          if (!state.videoTexReady || state.videoTexBed !== bedTex || state.videoTexW !== vw || state.videoTexH !== vh) {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, vw, vh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            state.videoTexBed = bedTex; state.videoTexReady = true; state.videoTexW = vw; state.videoTexH = vh;
           }
-          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, vc);
+          const needMix = mix > 0 && xf.alt && xf.alt.readyState >= 2;
+          const needSeam = seam > 0 && xf.snap;
+          if (!hiRes || needMix || needSeam) {
+            const vc = state.videoCanvas || (state.videoCanvas = document.createElement('canvas'));
+            if (vc.width !== vw || vc.height !== vh) { vc.width = vw; vc.height = vh; }
+            const g = vc.getContext('2d');
+            g.globalAlpha = 1; g.drawImage(frame, 0, 0, vw, vh);
+            if (needMix) { g.globalAlpha = mix; g.drawImage(xf.alt, 0, 0, vw, vh); }
+            if (needSeam) { g.globalAlpha = Math.min(1, seam / (xf.seamTotal || .55)); g.drawImage(xf.snap, 0, 0, vw, vh); }
+            g.globalAlpha = 1;
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, vc);
+          } else {
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+          }
         } catch (error) { if (!state.vbWarned) { state.vbWarned = true; console.warn("video bed upload failed", error); } state.videoBed = null; state.xf = null; state.videoRetryAt = time + 1; }
       }
       if (frame && state.xf && state.xf.cur === frame && state.xf.seam > 0)
@@ -1111,6 +1107,8 @@ void main(){
         if (Number.isFinite(far)) state.blendFar = Math.min(1, Math.max(0, far));
       },
       get blend() { return { k: state.blendK, near: state.blendNear, far: state.blendFar }; },
+      // 高清视频底图：关闭时统一降到 1280×720 上传（流畅），开启时按视频原生 4K 上传（清晰但吃 CPU）。
+      setBedHiRes(on) { if (!disposed) state.bedHiRes = !!on; },
       // Point the bed at a <video> element (or null to return to the still painting).
       setVideoBed(video) {
         // A new clip (or leaving the scene) restarts the dissolve bookkeeping: the twin is only useful
@@ -1245,6 +1243,7 @@ void main(){
       get turn() { return state.bed.turn; },
       // 2D fallback has no video-texture path or wave field; keep the API shape identical to WebGL.
       setVideoBed() {},
+      setBedHiRes() {},
       setPerspective() {},
       setBlend() {},
       get blend() { return { k: BLEND_DEFAULT, near: NEAR_BLEND_DEFAULT, far: FAR_BLEND_DEFAULT }; },

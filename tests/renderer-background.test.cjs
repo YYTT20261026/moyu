@@ -337,7 +337,7 @@ test('视频底图只分配一次纹理，晴天云影不再逐帧清空',()=>{
   assert.ok(calls.some(c=>c[0]==='texSubImage2D'),'后续帧继续增量上传');
 });
 
-test('视频底图按原生分辨率上传：4K 仙池不再被压到 1280×720',()=>{
+test('高清视频底图开关：默认 1280 流畅，打开后按 4K 原生直传',()=>{
   const {r,calls}=renderer();r.resize(1280,720,1,'high');
   const env={sun:[-.45,.45,.77],shadowDir:[.7,.72],cloudWind:[20,-7],moonDisc:[0,0,1,0],
     cloudCover:0,cloudShade:0,caustic:.2,causticCell:80,causticTint:[1,1,1],shadow:.8,
@@ -348,16 +348,20 @@ test('视频底图按原生分辨率上传：4K 仙池不再被压到 1280×720'
     play:()=>Promise.resolve(),pause(){},load(){},dataset:{seamSeconds:.9}};
   r.setVideoBed(video);
   calls.length=0;r.render(3,1/60,env);
-  const first=calls.find(c=>c[0]==='texImage2D');
-  assert.ok(first,'首帧应分配视频纹理');
-  assert.equal(first[4],3840,'仙池视频按 3840 宽上传');
-  assert.equal(first[5],2160,'仙池视频按 2160 高上传');
-  video.currentTime=1.5;
+  let alloc=calls.find(c=>c[0]==='texImage2D');
+  assert.equal(alloc[4],1280,'默认仍按 1280 宽上传，保证帧率');
+  assert.equal(alloc[5],720);
+
+  r.setBedHiRes(true);video.currentTime=2;
   calls.length=0;r.render(4,1/60,env);
-  assert.equal(calls.filter(c=>c[0]==='texImage2D').length,0,'同一尺寸的后续帧复用纹理');
-  video.videoWidth=1920;video.videoHeight=1080;video.currentTime=2;
+  alloc=calls.find(c=>c[0]==='texImage2D');
+  assert.ok(alloc,'切换分辨率后重新分配纹理');
+  assert.equal(alloc[4],3840);assert.equal(alloc[5],2160);
+  const sub=calls.find(c=>c[0]==='texSubImage2D');
+  assert.equal(sub[7],video,'高清档直接上传 video，避免 4K drawImage 吃 CPU');
+
+  r.setBedHiRes(false);video.currentTime=3;
   calls.length=0;r.render(5,1/60,env);
-  const resized=calls.find(c=>c[0]==='texImage2D');
-  assert.ok(resized,'视频尺寸变化后应重新分配纹理');
-  assert.equal(resized[4],1920);assert.equal(resized[5],1080);
+  alloc=calls.find(c=>c[0]==='texImage2D');
+  assert.equal(alloc[4],1280,'关掉开关后回到流畅档');
 });

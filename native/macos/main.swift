@@ -1140,6 +1140,22 @@ extension AppDelegate {
     var t0: [Double] = []
     let at = { (delay: Double, step: @escaping () -> Void) in steps.append((delay, step)) }
 
+    // Optional Xian-scene measurement: the 4K clip is far heavier than the still beds, so an
+    // explicit selftest run can log its real frame rate on this machine.
+    if ProcessInfo.processInfo.environment["BICHI_SELFTEST_XIAN"] == "1" {
+      at(0) { self.control(["season": "xian"]) }
+      if ProcessInfo.processInfo.environment["BICHI_SELFTEST_HIRES"] == "1" {
+        at(0) { self.control(["videoBedHiRes": true]) }
+      }
+      at(10) { self.js(self.wallpaper[0].webView, fpsStart) { _ in } }
+      at(4) {
+        self.js(self.wallpaper[0].webView, fpsRead) { s in
+          NSLog("SELFTEST INFO wallpaper XIAN %.0f fps", s["fps"] as? Double ?? 0)
+          if ProcessInfo.processInfo.environment["BICHI_SELFTEST_SHORT"] == "1" { NSApp.terminate(nil) }
+        }
+      }
+    }
+
     at(6) {
       let expectedPanes = self.screenMode == "multi" ? NSScreen.screens.count : 1
       check(self.wallpaper.count == expectedPanes, "wallpaper windows match the screen mode (\(self.wallpaper.count))")
