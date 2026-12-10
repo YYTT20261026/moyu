@@ -175,3 +175,30 @@ test('仙池水面天光只补足到下限，雨雪多云不再被放大成灰�
   // 其它场景（四季）不受影响：晴天 skyK 仍是原始 .025。
   assert.ok(Math.abs(skyOf('spring', 'sunny') - .025) < 1e-6, '四季场景保持原样');
 });
+
+test('色彩配置：饱和度、亮度、对比度乘在天气基线上，即时与逐帧都生效', () => {
+  const plain = pond();
+  plain.setLook('sunny', false, undefined, base, undefined);
+  const baseline = { sat: plain.look.sat, bright: plain.look.bright, contrast: plain.look.contrast };
+  assert.equal(baseline.contrast, 1, '未调色时对比度为中性');
+
+  const graded = pond();
+  graded.setLook('sunny', false, undefined, base, undefined, { sat: 1.5, bright: .8, contrast: 1.2 });
+  assert.ok(Math.abs(graded.look.sat - baseline.sat * 1.5) < 1e-9, '饱和度乘在晴天基线上');
+  assert.ok(Math.abs(graded.look.bright - baseline.bright * .8) < 1e-9, '亮度乘在晴天基线上');
+  assert.ok(Math.abs(graded.look.contrast - 1.2) < 1e-9, '对比度以 1 为中性');
+
+  const clamped = pond();
+  clamped.setLook('sunny', false, undefined, base, undefined, { sat: 99, bright: -3, contrast: 0 });
+  assert.ok(Math.abs(clamped.look.sat - baseline.sat * 2) < 1e-9, '饱和度系数夹到 2 倍');
+  assert.ok(Math.abs(clamped.look.bright - baseline.bright * .3) < 1e-9, '亮度系数夹到 .3 倍');
+  assert.equal(clamped.look.contrast, .3, '对比度系数夹到 .3 倍');
+
+  const smooth = pond();
+  for (let i = 0; i < 300; i++) smooth.setLook('sunny', false, 1 / 60, base, undefined, { sat: 1.4, bright: 1.1, contrast: .9 });
+  assert.ok(Number.isFinite(smooth.look.contrast), '逐帧插值不能产生 NaN');
+  assert.ok(Math.abs(smooth.look.sat - baseline.sat * 1.4) < .005, '逐帧也要收敛到同样的目标');
+  assert.ok(Math.abs(smooth.look.contrast - .9) < .01);
+  smooth.setLook('sunny', false, undefined, base, undefined);
+  assert.equal(smooth.look.contrast, 1, '关闭配置后回到原画');
+});

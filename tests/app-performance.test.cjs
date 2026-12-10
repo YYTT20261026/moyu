@@ -225,3 +225,26 @@ test('自动降级开关：默认开启，关闭后强制不降级且立刻恢�
   assert.match(appSrc,/\['autoDowngrade','自动降低画质','帧率不足时自动降低画面精度；关闭后始终保持清晰'\]/,'设置面板须提供开关');
   assert.match(appSrc,/input\.dataset\.setting==='autoDowngrade'&&!input\.checked\)forceNoDowngrade\(\)/,'界面关闭开关时立即恢复清晰度');
 });
+
+test('色彩配置按景色分别保存、读档过滤非法值，并可被宿主实时调整',async()=>{
+  const p=page();await new Promise(resolve=>setImmediate(resolve));
+  p.run("setGrade('xian','sat',1.4);setGrade('spring','contrast',.7);");
+  const grade=season=>JSON.parse(p.run(`JSON.stringify(gradeFor('${season}'))`));
+  assert.deepEqual(grade('xian'),{sat:1.4,bright:1,contrast:1});
+  assert.deepEqual(grade('spring'),{sat:1,bright:1,contrast:.7});
+  assert.deepEqual(grade('dragon'),{sat:1,bright:1,contrast:1},'未配置的景色保持原画');
+  p.run("readSettings({colorGrading:{xian:{sat:0.01,bright:9},dragon:{contrast:.5},bogus:{sat:2}}})");
+  assert.deepEqual(grade('xian'),{sat:.2,bright:2,contrast:1},'越界值须夹紧');
+  assert.deepEqual(grade('dragon'),{sat:1,bright:1,contrast:.5});
+  assert.equal(p.run("settings.colorGrading.bogus"),undefined,'未知景色不入库');
+  const state=p.run("window.pondControl.set({season:'xian',grade:{sat:1.2}})");
+  assert.equal(state.colorGrading.xian.sat,1.2,'宿主可只改当前景色的单项参数');
+  assert.equal(state.colorGrading.spring.contrast,.7,'其它景色不受影响');
+  assert.match(app,/scene\.setLook\(settings\.weather,settings\.night,dt,settings,twilightNightK\(\),gradeFor\(\)\)/,'每帧都要把当前景色的配置交给渲染');
+  assert.match(app,/id="grade-season"/,'设置面板须能选择要配置的景色');
+  assert.match(app,/id="grade-\$\{k\}"/,'三个滑块由同一模板生成');
+  for(const [k,n] of [['sat','饱和度'],['bright','亮度'],['contrast','对比度']])assert.match(app,new RegExp(`\\['${k}','${n}'`),`须提供${n}滑块`);
+  assert.match(app,/id="grade-reset"/,'须能单独还原当前景色');
+  const mac=fs.readFileSync(require.resolve('../native/macos/main.swift'),'utf8');
+  assert.match(mac,/\("仙 · 仙池云雾", "xian"\)/,'状态栏菜单须有仙池选项');
+});

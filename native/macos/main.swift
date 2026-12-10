@@ -905,9 +905,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let cardItem = menuItem("显示卡片", #selector(toggleCard), "")
     cardItem.tag = Tag.card.rawValue
     menu.addItem(cardItem)
-    // Four seasons plus the Dragon Gate scene, then the weather layered on top of each.
+    // Four seasons, the Xian pond and the Dragon Gate scene; weather layers on top of each.
     let seasonMenu = NSMenu()
-    for (name, value) in [("春 · 春暖花开", "spring"), ("夏 · 绿荫盛夏", "summer"), ("秋 · 枫染清池", "autumn"), ("冬 · 白雪映池", "winter"), ("龙 · 鱼跃龙门", "dragon")] {
+    for (name, value) in [("春 · 春暖花开", "spring"), ("夏 · 绿荫盛夏", "summer"), ("秋 · 枫染清池", "autumn"), ("冬 · 白雪映池", "winter"), ("仙 · 仙池云雾", "xian"), ("龙 · 鱼跃龙门", "dragon")] {
       let s = menuItem(name, #selector(pickSeason(_:)), "")
       s.representedObject = value
       s.tag = Tag.season.rawValue

@@ -1353,6 +1353,8 @@
       this.bolts = []; this.nextBolt = 15; this.events = []; this.calm = !!(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
       this.wetCover = 0;
       this.look = lookFor('sunny', false); this.look.shadowDir = [.7, .72];
+      // 色彩配置的对比度以 1 为中性；先在基线上补这个键，插值时才不会算出 NaN。
+      this.look.contrast = 1;
       this.lookTargets = null; this.lookTarget = lookFor('sunny', false); this.depthItems = []; this.driftSample = {}; this.shoreSample = {};
     // Moon reflection: a fixed east-west path across the pond, walked as the night runs.
     this.moonAt = [0, 0]; this.moonHome = null; this.nightWindow = null; this.moonDisc = [0, 0, 1, 0]; this.moonFade = 0;
@@ -1778,7 +1780,7 @@
       for (const b of this.butterflies) { if (b.x < 0) { b.x = this.rnd() * w; b.y = this.rnd() * h; } else { b.x *= w / this.prevW; b.y *= h / this.prevH; } b.target = null; b.state = 'fly'; }
       this.prevW = w; this.prevH = h;
     }
-    setLook(weather, night, dt, amounts = {}, nightK = night ? 1 : 0) {
+    setLook(weather, night, dt, amounts = {}, nightK = night ? 1 : 0, grade) {
       // twilight: blend the day and night palettes, so following a city's sunset dims the pond by
       // degrees instead of flipping the whole picture in one frame.
       const rain = amounts.rainAmount === undefined ? .5 : amounts.rainAmount, snow = amounts.snowAmount === undefined ? .5 : amounts.snowAmount;
@@ -1815,6 +1817,14 @@
         target.refract *= 1.25;
         target.shade *= 1.15;
       }
+      // 用户按场景保存的色彩配置：乘在天气/昼夜算出的基线上，实时预览。
+      // 默认全部为 1（不改原画）；contrast 以 1 为中性。必须在拷贝/插值之前应用，
+      // 这样即时 setLook 和逐帧 setLook 都会拿到同一条目标曲线。
+      const g = grade || { sat: 1, bright: 1, contrast: 1 };
+      // 用有限数判断而不是 `|| 1`：0 是合法输入，应当夹到下限而不是被当成「没设置」。
+      const num = (v, fallback) => Number.isFinite(Number(v)) ? Number(v) : fallback;
+      const gs = clamp(num(g.sat, 1), .2, 2), gb = clamp(num(g.bright, 1), .3, 2), gc = clamp(num(g.contrast, 1), .3, 2);
+      target.sat *= gs; target.bright *= gb; target.contrast = gc;
       if (dt === undefined) { const dir = this.look.shadowDir; this.look = copyLook({}, target); this.look.shadowDir = dir; }
       else lerpLook(this.look, target, 1 - Math.exp(-dt * 1.1));
       // Clear skies remove the previous weather's clouds immediately; lighting still eases toward sunlight.

@@ -71,6 +71,7 @@ body.panel-scrim #panel{position:fixed;inset:0;margin:auto;z-index:31;height:fit
 .fish-tile-name{display:flex;align-items:center;gap:4px;min-width:0}
 .fish-tile-name .temper{flex:none;color:#7f9077;font-weight:600;font-size:9px;letter-spacing:.6px;cursor:help}.release-fish{color:#a7876f}.release-fish.armed{color:#fffaf0;background:#a9684f;border-radius:4px;padding:2px 5px}
 .sound-ctl{display:flex;align-items:center;gap:12px;flex-shrink:0}.sound-ctl input[type=range]{width:110px;min-width:0;flex:none}.sound-ctl select{width:88px}
+.grade-value{display:inline-block;min-width:44px;text-align:right;font:500 11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:#59715a;font-variant-numeric:tabular-nums}
 /* The live wallpaper shows only the pond: the home screen has its own clock and controls. */
 .wallpaper .ui,.wallpaper .zen-exit,.wallpaper #toast{display:none!important}
 /* Four seasonal paintings live alongside the independent weather controls. */

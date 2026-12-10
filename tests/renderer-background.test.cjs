@@ -365,3 +365,17 @@ test('高清视频底图开关：默认 1280 流畅，打开后按 4K 原生直�
   alloc=calls.find(c=>c[0]==='texImage2D');
   assert.equal(alloc[4],1280,'关掉开关后回到流畅档');
 });
+
+test('色彩配置的对比度作为 uniform 送到最终水面与漂浮物着色器',()=>{
+  const {r,calls}=renderer();r.resize(1280,720,2,'high');
+  const env={sun:[-.45,.45,.77],shadowDir:[.7,.72],cloudWind:[20,-7],moonDisc:[0,0,1,0],bright:1.1,sat:1.2,contrast:1.3,
+    tint:[1,1,1],sky:[.6,.7,.8],glintColor:[1,1,1],refract:15,glint:.2,skyK:.05,vignette:.5,moon:0,shade:.3,cloudShade:.1};
+  calls.length=0;r.render(1,1/60,env);
+  const uploads=calls.filter(c=>c[0]==='uniform1f'&&c[1]==='uContrast');
+  assert.ok(uploads.length>=1,'最终水面着色器要应用对比度');
+  assert.ok(uploads.every(c=>c[2]===1.3));
+  const source=fs.readFileSync(require.resolve('../gl.js'),'utf8');
+  assert.equal((source.match(/gl\.uniform1f\(p\.u\('uContrast'\)/g)||[]).length,2,'最终层与漂浮层都要上传对比度');
+  calls.length=0;r.render(2,1/60,{...env,contrast:undefined});
+  assert.ok(calls.filter(c=>c[0]==='uniform1f'&&c[1]==='uContrast').every(c=>c[2]===1),'缺省对比度保持中性');
+});

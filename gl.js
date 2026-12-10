@@ -302,7 +302,7 @@ void main(){
 precision highp float;
 uniform sampler2D uScene, uSurface, uFloat, uNoise, uCloud, uBed;
 uniform vec4 uMoonDisc; uniform vec3 uBedU, uBedV; uniform vec2 uView;
-uniform float uRefract, uGlint, uSkyK, uVignette, uMoon, uBright, uSat, uShade, uTime, uCloudShade, uMist, uFlash;
+uniform float uRefract, uGlint, uSkyK, uVignette, uMoon, uBright, uSat, uShade, uContrast, uTime, uCloudShade, uMist, uFlash;
 uniform vec3 uGlintColor, uSky, uTint, uSun;
 in vec2 vUv; out vec4 o;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -379,6 +379,7 @@ void main(){
   col += uFlash * (col * 1.3 + vec3(.1, .12, .16));
   vec2 v = vUv - .5;
   col *= 1. - dot(v, v) * uVignette;
+  col = clamp((col - .5) * uContrast + .5, 0., 1.5);
   o = vec4(col, 1.);
 }`;
 
@@ -401,7 +402,7 @@ void main(){
   const FS_FLOAT = `#version 300 es
 precision highp float;
 uniform sampler2D uBed, uSurface, uNoise, uCloud, uFloat; uniform vec2 uView;
-uniform float uBright, uSat, uVignette, uShade, uSnow, uSkyK, uWet, uRain, uTime, uCloudShade, uMist, uFlash; uniform vec3 uTint, uSky;
+uniform float uBright, uSat, uVignette, uShade, uContrast, uSnow, uSkyK, uWet, uRain, uTime, uCloudShade, uMist, uFlash; uniform vec3 uTint, uSky;
 in vec2 vUv; in vec2 vLocal; in vec2 vScreen; in vec2 vTilt; in float vSnowK; in float vWet; in float vPool; in float vSeed; out vec4 o;
 ${MIST}
 void main(){
@@ -478,6 +479,7 @@ void main(){
   c += uFlash * (c * 1.3 + vec3(.1, .12, .16));
   vec2 v = vScreen - .5;
   c *= 1. - dot(v, v) * uVignette;
+  c = clamp((c - .5) * uContrast + .5, 0., 1.5);
   o = vec4(c * a, a);
 }`;
 
@@ -1030,7 +1032,7 @@ void main(){
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
       p = P.final; gl.useProgram(p);
       gl.uniform2f(p.u('uView'), w, h); gl.uniform1f(p.u('uRefract'), env.refract); gl.uniform1f(p.u('uGlint'), env.glint); gl.uniform1f(p.u('uSkyK'), env.skyK);
-      gl.uniform1f(p.u('uVignette'), env.vignette); gl.uniform1f(p.u('uMoon'), env.moon); gl.uniform1f(p.u('uBright'), env.bright); gl.uniform1f(p.u('uSat'), env.sat); gl.uniform1f(p.u('uShade'), env.shade);
+      gl.uniform1f(p.u('uVignette'), env.vignette); gl.uniform1f(p.u('uMoon'), env.moon); gl.uniform1f(p.u('uBright'), env.bright); gl.uniform1f(p.u('uSat'), env.sat); gl.uniform1f(p.u('uShade'), env.shade); gl.uniform1f(p.u('uContrast'), env.contrast === undefined ? 1 : env.contrast);
       gl.uniform3fv(p.u('uGlintColor'), env.glintColor); gl.uniform3fv(p.u('uSky'), env.sky); gl.uniform3fv(p.u('uTint'), env.tint); gl.uniform3fv(p.u('uSun'), env.sun);
       gl.uniform1f(p.u('uCloudShade'), env.cloudShade); gl.uniform1f(p.u('uMist'), env.mist || 0); gl.uniform1f(p.u('uFlash'), env.flash || 0);
       setBed(p); gl.uniform4fv(p.u('uMoonDisc'), env.moonDisc); gl.uniform1f(p.u('uTime'), time);
@@ -1042,7 +1044,7 @@ void main(){
       if (batches.floaters.ni) {
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         p = P.floater; gl.useProgram(p);
-        gl.uniform2f(p.u('uView'), w, h); gl.uniform1f(p.u('uBright'), env.bright); gl.uniform1f(p.u('uSat'), env.sat); gl.uniform1f(p.u('uVignette'), env.vignette); gl.uniform1f(p.u('uShade'), env.shade); gl.uniform3fv(p.u('uTint'), env.tint);
+        gl.uniform2f(p.u('uView'), w, h); gl.uniform1f(p.u('uBright'), env.bright); gl.uniform1f(p.u('uSat'), env.sat); gl.uniform1f(p.u('uVignette'), env.vignette); gl.uniform1f(p.u('uShade'), env.shade); gl.uniform1f(p.u('uContrast'), env.contrast === undefined ? 1 : env.contrast); gl.uniform3fv(p.u('uTint'), env.tint);
         gl.uniform1f(p.u('uSnow'), env.snowCover || 0); gl.uniform1f(p.u('uSkyK'), env.skyK); gl.uniform3fv(p.u('uSky'), env.sky);
         gl.uniform1f(p.u('uWet'), env.wetCover || 0); gl.uniform1f(p.u('uRain'), env.rainK || 0); gl.uniform1f(p.u('uTime'), time); gl.uniform1f(p.u('uCloudShade'), env.cloudShade);
         gl.uniform1f(p.u('uMist'), env.mist || 0); gl.uniform1f(p.u('uFlash'), env.flash || 0);
@@ -1292,7 +1294,7 @@ void main(){
               const [, def, x, y, angle, sx, sy] = q;
               ctx.save(); ctx.translate(x, y); ctx.rotate(angle); ctx.scale(sx / def.ppu, sy / def.ppu);
               if (l === 'plantShadow') ctx.filter = 'brightness(0) blur(2px)';
-              if (l === 'plants' && env) ctx.filter = `brightness(${env.bright * (1 - env.cloudCover * env.cloudShade)}) saturate(${env.sat})`;
+              if (l === 'plants' && env) ctx.filter = `brightness(${env.bright * (1 - env.cloudCover * env.cloudShade)}) saturate(${env.sat}) contrast(${env.contrast === undefined ? 1 : env.contrast})`;
               if (q[0] === 'p') {
                 // Slice the cached painting for the same bending in the Canvas fallback.
                 const [, , , , , , , bend, leaf] = q, W = def.canvas.width, H = def.canvas.height;

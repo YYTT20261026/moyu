@@ -60,7 +60,7 @@ const icon=n=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]||
 function icons(root=document){root.querySelectorAll('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));}
 icons();
 let saved=null;try{saved=sanitizeSave(JSON.parse(localStorage.getItem('bichi-pond-v1')??localStorage.getItem('xitan-pond-v1')??localStorage.getItem('bitan-pond-v1')));}catch{}
-const defaults={season:'xian',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,angler:true,names:false,chat:false,quality:'high',autoDowngrade:true,videoBedHiRes:false,displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false,cardHidden:false,cardPos:null};
+const defaults={season:'xian',weather:'sunny',speed:1,turtles:true,crabs:true,butterflies:true,angler:true,names:false,chat:false,quality:'high',autoDowngrade:true,videoBedHiRes:false,colorGrading:{},displayMode:'auto',screenMode:'single',screenModeSet:false,autoWeather:false,location:null,night:false,feedMode:true,...PondAudio.NATURE_DEFAULTS,rainAmount:.5,snowAmount:.5,soundOn:false,cardCollapsed:false,cardHidden:false,cardPos:null};
 const settings={...defaults};
 // Copy valid values from a stored settings object (this page's save, or one written by another window).
 function readSettings(src){for(const key of ['turtles','crabs','butterflies','angler','names','chat','autoDowngrade','autoWeather','night','feedMode','sfx','water','weatherSound','soundOn','videoBedHiRes'])if(typeof src[key]==='boolean')settings[key]=src[key];
@@ -73,6 +73,14 @@ function readSettings(src){for(const key of ['turtles','crabs','butterflies','an
   if(PondAudio.MUSIC.includes(src.music))settings.music=src.music;if(PondAudio.WATERS.includes(src.waterType))settings.waterType=src.waterType;for(const key of ['volume','waterVol','weatherVol','musicVol','rainAmount','snowAmount'])if(Number.isFinite(src[key]))settings[key]=clamp(src[key],0,1);
   if(['sunny','cloudy','rain','snow'].includes(src.weather))settings.weather=src.weather;
   if(has(SEASONS,src.season))settings.season=src.season;
+  // 色彩配置按景色各自保存；只收合法的 [0.2..2] 饱和度与 [0.3..2] 亮度/对比度。
+  const cg=src.colorGrading;
+  if(cg&&typeof cg==='object'&&!Array.isArray(cg))for(const key of Object.keys(SEASONS)){
+    const v=cg[key];if(!v||typeof v!=='object')continue;
+    const out={};
+    for(const [k,lo] of [['sat',.2],['bright',.3],['contrast',.3]])if(Number.isFinite(v[k])&&v[k]!==1)out[k]=clamp(v[k],lo,2);
+    if(Object.keys(out).length)settings.colorGrading[key]=out;else delete settings.colorGrading[key];
+  }
   settings.speed=clamp(Number(src.speed)||1,.3,2);
   if(['high','eco'].includes(src.quality))settings.quality=src.quality;
   if(['auto','dual','portrait'].includes(src.displayMode))settings.displayMode=src.displayMode;
@@ -81,6 +89,17 @@ function readSettings(src){for(const key of ['turtles','crabs','butterflies','an
   if(src.screenModeSet===true){settings.screenModeSet=true;if(['single','multi','shared'].includes(src.screenMode))settings.screenMode=src.screenMode;}
   const l=src.location;if(l&&typeof l.name==='string'&&Number.isFinite(l.latitude)&&Number.isFinite(l.longitude))settings.location={name:l.name.slice(0,80),latitude:clamp(l.latitude,-90,90),longitude:clamp(l.longitude,-180,180)};
   PondAudio.applyNaturePreset(settings,src);
+}
+// 未调过的景色一律 1（原画）；settings.colorGrading 里只存真正改过的项。
+function gradeFor(season=settings.season){
+  const g=settings.colorGrading&&settings.colorGrading[season];
+  return {sat:Number.isFinite(g?.sat)?g.sat:1,bright:Number.isFinite(g?.bright)?g.bright:1,contrast:Number.isFinite(g?.contrast)?g.contrast:1};
+}
+function setGrade(season,key,value){
+  const map=settings.colorGrading||(settings.colorGrading={});
+  const g=map[season]||(map[season]={}),n=Number(value);
+  g[key]=clamp(Number.isFinite(n)?n:1,key==='sat'?.2:.3,2);
+  if(g.sat===1&&g.bright===1&&g.contrast===1)delete map[season];
 }
 if(saved)readSettings(saved.settings);
 // Local sunrise and sunset for the chosen city, so the pond can follow the real evening.
@@ -464,7 +483,7 @@ function createPond(){
   scene.setNightWindow?.(...(moonWindow()||[]));
   scene.setSeason(backgroundSeason);
   resize();if(renderer!==next)return;
-  scene.update(0,settings);scene.setLook(settings.weather,settings.night,undefined,settings,twilightNightK());
+  scene.update(0,settings);scene.setLook(settings.weather,settings.night,undefined,settings,twilightNightK(),gradeFor());
   simulation.fish.forEach(f=>f.spriteReady=false);uploadSprites();
 }
 function drawLabels(){
@@ -543,7 +562,7 @@ function frame(now){
   const simEvents=simulation.events;
   for(let i=0;i<simEvents.length;i++){const e=simEvents[i];if(e.type==='eat'){scene.drop(e.x,e.y,5*scene.scale,.3);if(sound.active)sound.gulp();}}
   simEvents.length=0;
-  scene.setLook(settings.weather,settings.night,dt,settings,twilightNightK());scene.update(dt,settings);
+  scene.setLook(settings.weather,settings.night,dt,settings,twilightNightK(),gradeFor());scene.update(dt,settings);
   const sceneEvents=scene.events;
   for(let i=0;i<sceneEvents.length;i++){const e=sceneEvents[i];if(e.type==='thunder'){simulation.dive();sound.thunderAfter(e.delay,e.strength);}}
   sceneEvents.length=0;
@@ -1339,11 +1358,16 @@ addEventListener('online',()=>weatherWake(0));
 addEventListener('focus',()=>weatherWake(WEATHER_FRESH));
 addEventListener('pageshow',event=>{if(event.persisted)weatherWake(WEATHER_FRESH);});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)weatherWake(WEATHER_FRESH);});
-function renderSettings(){$('#panel-content').innerHTML=`<p class="description">把这方小天地，调成你喜欢的模样。</p><div class="setting-row"><div>游动速度<small>慢一点，也是一种生活</small></div><input id="swim-speed" type="range" aria-label="游动速度" min="0.3" max="2" step="0.1" value="${settings.speed}"/></div>${[['turtles','小乌龟','两位慢悠悠的池塘住客'],['crabs','小螃蟹','在池边石头上横着走，一有动静就钻进水里'],['butterflies','蝴蝶与蜻蜓','春夏秋随季节出现，冬季隐藏；夏夜萤火点点'],['angler','岸边钓鱼人','右下角的钓者不定时上鱼，落雪天不在'],['names','显示锦鲤名字','在水面认出你的每一位朋友'],['chat','好友对话','两尾常在一处的鱼靠近时，会小声聊上一句'],['autoDowngrade','自动降低画质','帧率不足时自动降低画面精度；关闭后始终保持清晰'],['videoBedHiRes','高清视频底图','仙池/龙门视频按 4K 原生分辨率上传，画面更清晰，但帧率会降、CPU 会升高；默认关闭']].map(([k,n,d])=>`<div class="setting-row"><div>${n}<small>${d}</small></div><input data-setting="${k}" type="checkbox" aria-label="${n}" ${settings[k]?'checked':''}/></div>`).join('')}<div class="setting-row"><div>画面品质<small>节能模式限制至 30 帧</small></div><select id="quality" aria-label="画面品质"><option value="high" ${settings.quality==='high'?'selected':''}>细腻 · 60 帧</option><option value="eco" ${settings.quality==='eco'?'selected':''}>节能 · 30 帧</option></select></div><h3>声音</h3><div class="setting-row"><div>总音量<small>卡片顶部的声音图标可随时开关全部声音</small></div><input id="volume" type="range" aria-label="总音量" min="0" max="1" step="0.05" value="${settings.volume}"/></div>${[['water','waterVol','池水轻漾','轻柔池水作背景，音量可以单独调整'],['weatherSound','weatherVol','四季环境音','春听鸟鸣，夏听蝉鸣，秋听叶响，冬听轻风；雨雪随天气变化']].map(([k,v,n,d])=>`<div class="setting-row"><div>${n}<small>${d}</small></div><div class="sound-ctl"><input data-vol="${v}" type="range" aria-label="${n}音量" min="0" max="1" step="0.05" value="${settings[v]}"/><input data-sound="${k}" type="checkbox" aria-label="${n}" ${settings[k]?'checked':''}/></div></div>`).join('')}<div class="setting-row"><div>互动水声<small>投喂、吞食与轻点水面的声音</small></div><input data-sound="sfx" type="checkbox" aria-label="互动水声" ${settings.sfx?'checked':''}/></div>${window.PondHost?`<div class="setting-row"><div>手机动态壁纸<small id="wallpaper-note">${PondHost.isWallpaperActive()?'池塘已在桌面上 · 轻点桌面空白处投喂':'把池塘设为手机桌面背景'}${PondHost.wallpaperStatus?.()?`<br>壁纸状态：${PondHost.wallpaperStatus().replace(/[<>&]/g,'')}`:''}</small></div><button id="set-wallpaper" class="secondary">设为壁纸</button></div>`:''}`;const layoutRow=`<div class="setting-row"><div>显示布局<small>底图方向：自动适配在竖屏窗口里旋转，双屏独立保持横向</small></div><select id="display-mode" aria-label="显示布局"><option value="auto" ${settings.displayMode==='auto'?'selected':''}>自动适配</option><option value="dual" ${settings.displayMode==='dual'?'selected':''}>双屏独立</option><option value="portrait" ${settings.displayMode==='portrait'?'selected':''}>竖屏适配</option></select></div>`;
+function renderSettings(){$('#panel-content').innerHTML=`<p class="description">把这方小天地，调成你喜欢的模样。</p><div class="setting-row"><div>游动速度<small>慢一点，也是一种生活</small></div><input id="swim-speed" type="range" aria-label="游动速度" min="0.3" max="2" step="0.1" value="${settings.speed}"/></div>${[['turtles','小乌龟','两位慢悠悠的池塘住客'],['crabs','小螃蟹','在池边石头上横着走，一有动静就钻进水里'],['butterflies','蝴蝶与蜻蜓','春夏秋随季节出现，冬季隐藏；夏夜萤火点点'],['angler','岸边钓鱼人','右下角的钓者不定时上鱼，落雪天不在'],['names','显示锦鲤名字','在水面认出你的每一位朋友'],['chat','好友对话','两尾常在一处的鱼靠近时，会小声聊上一句'],['autoDowngrade','自动降低画质','帧率不足时自动降低画面精度；关闭后始终保持清晰'],['videoBedHiRes','高清视频底图','仙池/龙门视频按 4K 原生分辨率上传，画面更清晰，但帧率会降、CPU 会升高；默认关闭']].map(([k,n,d])=>`<div class="setting-row"><div>${n}<small>${d}</small></div><input data-setting="${k}" type="checkbox" aria-label="${n}" ${settings[k]?'checked':''}/></div>`).join('')}<div class="setting-row"><div>画面品质<small>节能模式限制至 30 帧</small></div><select id="quality" aria-label="画面品质"><option value="high" ${settings.quality==='high'?'selected':''}>细腻 · 60 帧</option><option value="eco" ${settings.quality==='eco'?'selected':''}>节能 · 30 帧</option></select></div><h3>色彩配置</h3><p class="small-note">按景色分别保存，拖动即刻生效；100% 为原画。</p><div class="setting-row"><div>作用景色<small>先选景色，再调下面的滑块</small></div><select id="grade-season" aria-label="色彩配置景色">${Object.keys(SEASONS).map(k=>`<option value="${k}" ${k===settings.season?'selected':''}>${SEASONS[k].title}</option>`).join('')}</select></div>${[['sat','饱和度','色彩的浓淡','0.2','2'],['bright','亮度','画面的明暗','0.3','2'],['contrast','对比度','明暗的层次','0.3','2']].map(([k,n,d,lo,hi])=>`<div class="setting-row"><div>${n}<small>${d}</small></div><div class="sound-ctl"><input id="grade-${k}" type="range" aria-label="${n}" min="${lo}" max="${hi}" step="0.01" value="${gradeFor(settings.season)[k]}"/><span class="grade-value" id="grade-${k}-value">${Math.round(gradeFor(settings.season)[k]*100)}%</span></div></div>`).join('')}<div class="setting-row"><div>还原当前景色<small>只恢复这一个景色，其它景色的配置保留</small></div><button id="grade-reset" class="secondary">还原为原画</button></div><h3>声音</h3><div class="setting-row"><div>总音量<small>卡片顶部的声音图标可随时开关全部声音</small></div><input id="volume" type="range" aria-label="总音量" min="0" max="1" step="0.05" value="${settings.volume}"/></div>${[['water','waterVol','池水轻漾','轻柔池水作背景，音量可以单独调整'],['weatherSound','weatherVol','四季环境音','春听鸟鸣，夏听蝉鸣，秋听叶响，冬听轻风；雨雪随天气变化']].map(([k,v,n,d])=>`<div class="setting-row"><div>${n}<small>${d}</small></div><div class="sound-ctl"><input data-vol="${v}" type="range" aria-label="${n}音量" min="0" max="1" step="0.05" value="${settings[v]}"/><input data-sound="${k}" type="checkbox" aria-label="${n}" ${settings[k]?'checked':''}/></div></div>`).join('')}<div class="setting-row"><div>互动水声<small>投喂、吞食与轻点水面的声音</small></div><input data-sound="sfx" type="checkbox" aria-label="互动水声" ${settings.sfx?'checked':''}/></div>${window.PondHost?`<div class="setting-row"><div>手机动态壁纸<small id="wallpaper-note">${PondHost.isWallpaperActive()?'池塘已在桌面上 · 轻点桌面空白处投喂':'把池塘设为手机桌面背景'}${PondHost.wallpaperStatus?.()?`<br>壁纸状态：${PondHost.wallpaperStatus().replace(/[<>&]/g,'')}`:''}</small></div><button id="set-wallpaper" class="secondary">设为壁纸</button></div>`:''}`;const layoutRow=`<div class="setting-row"><div>显示布局<small>底图方向：自动适配在竖屏窗口里旋转，双屏独立保持横向</small></div><select id="display-mode" aria-label="显示布局"><option value="auto" ${settings.displayMode==='auto'?'selected':''}>自动适配</option><option value="dual" ${settings.displayMode==='dual'?'selected':''}>双屏独立</option><option value="portrait" ${settings.displayMode==='portrait'?'selected':''}>竖屏适配</option></select></div>`;
 const screenRow=desktopHost?`<div class="setting-row"><div>屏幕显示<small>单屏只在主屏显示池塘；多屏每块屏幕各自一个池塘；共用把所有屏幕拼成一个池塘</small></div><select id="screen-mode" aria-label="屏幕显示"><option value="single" ${settings.screenMode==='single'?'selected':''}>单屏幕显示</option><option value="multi" ${settings.screenMode==='multi'?'selected':''}>多屏幕显示</option><option value="shared" ${settings.screenMode==='shared'?'selected':''}>多屏共用显示</option></select></div>`:'';
 $('#panel-content').insertAdjacentHTML('afterbegin',screenRow+layoutRow);
 $('#display-mode').addEventListener('change',e=>{settings.displayMode=e.target.value;resize();persist();toast(e.target.value==='dual'?'已切换为双屏独立布局':e.target.value==='portrait'?'已切换为竖屏适配':'已切换为自动适配');});
 $('#screen-mode')?.addEventListener('change',e=>{settings.screenMode=e.target.value;settings.screenModeSet=true;persist();toast(e.target.value==='single'?'只在主屏幕显示池塘':e.target.value==='shared'?'所有屏幕拼成一个池塘':'每块屏幕各自显示池塘');});
+const gradeKey=()=>$('#grade-season')?.value||settings.season;
+const syncGrade=()=>{for(const k of ['sat','bright','contrast']){const el=$(`#grade-${k}`);if(!el)continue;const v=gradeFor(gradeKey())[k];el.value=v;const label=$(`#grade-${k}-value`);if(label)label.textContent=`${Math.round(v*100)}%`;}};
+$('#grade-season')?.addEventListener('change',syncGrade);
+for(const k of ['sat','bright','contrast'])$(`#grade-${k}`)?.addEventListener('input',e=>{setGrade(gradeKey(),k,e.target.value);const label=$(`#grade-${k}-value`);if(label)label.textContent=`${Math.round(Number(e.target.value)*100)}%`;ensureFrame();scheduleSave();});
+$('#grade-reset')?.addEventListener('click',()=>{if(settings.colorGrading)delete settings.colorGrading[gradeKey()];syncGrade();ensureFrame();persist();toast('已还原该景色的原画色彩');});
 ;$('#set-wallpaper')?.addEventListener('click',()=>PondHost.setWallpaper());$('#swim-speed').addEventListener('input',e=>{settings.speed=Number(e.target.value);scheduleSave();});document.querySelectorAll('[data-setting]').forEach(input=>input.addEventListener('change',()=>{settings[input.dataset.setting]=input.checked;if(input.dataset.setting==='autoDowngrade'&&!input.checked)forceNoDowngrade();persist();}));$('#quality').addEventListener('change',e=>{settings.quality=e.target.value;resize();persist();});const hint=()=>{if(!sound.active)toast('点击右上角声音按钮即可试听');};document.querySelectorAll('[data-sound]').forEach(input=>input.addEventListener('change',()=>{settings[input.dataset.sound]=input.checked;sound.configure(settings);persist();hint();}));document.querySelectorAll('[data-vol]').forEach(input=>input.addEventListener('input',()=>{settings[input.dataset.vol]=Number(input.value);sound.configure(settings);scheduleSave();}));$('#volume').addEventListener('input',e=>{settings.volume=Number(e.target.value);sound.configure(settings);scheduleSave();});}
 function setZen(value){zen=value;document.body.classList.toggle('zen',zen);document.querySelectorAll('.ui').forEach(el=>el.inert=zen);$('#exit-zen').hidden=!zen;$('#zen-button')?.setAttribute('aria-label',zen?'退出沉浸模式':'进入沉浸模式');armCardIdle();}
 $('#zen-button').addEventListener('click',()=>setZen(true));
@@ -1397,12 +1421,15 @@ function disposePage(){
 function setPausedState(value){paused=!!value;last=0;nextFrameAt=0;syncAudioVisibility();if(!paused&&(renderer||panelMode&&previewCanvas))ensureFrame();}
 // For a host app (the macOS menu-bar item, the Windows tray): switch weather, night or sound, pause the pond, read the current state.
 window.pondControl={
-  set(o={}){if(has(SEASONS,o.season))selectSeason(o.season);if(['sunny','cloudy','rain','snow'].includes(o.weather)){settings.weather=o.weather;settings.autoWeather=false;weatherRequest++;}if(typeof o.night==='boolean')settings.night=o.night;if(typeof o.feedMode==='boolean')setFeedMode(o.feedMode);if(typeof o.videoBedHiRes==='boolean')settings.videoBedHiRes=o.videoBedHiRes;if(typeof o.soundOn==='boolean'){settings.soundOn=o.soundOn;syncSound();}if(typeof o.zen==='boolean')setZen(o.zen);if(typeof o.cardCollapsed==='boolean')setCardCollapsed(o.cardCollapsed);if(typeof o.cardHidden==='boolean')setCardHidden(o.cardHidden);if(typeof o.find==='string'&&scene)scene.highlight={id:o.find,until:scene.time+5};applyWeather();persist();if(activePanel==='weather')renderWeather();return this.state();},
+  set(o={}){if(has(SEASONS,o.season))selectSeason(o.season);if(['sunny','cloudy','rain','snow'].includes(o.weather)){settings.weather=o.weather;settings.autoWeather=false;weatherRequest++;}if(typeof o.night==='boolean')settings.night=o.night;if(typeof o.feedMode==='boolean')setFeedMode(o.feedMode);if(typeof o.videoBedHiRes==='boolean')settings.videoBedHiRes=o.videoBedHiRes;
+  if(o.colorGrading&&typeof o.colorGrading==='object'&&!Array.isArray(o.colorGrading)){readSettings({colorGrading:o.colorGrading});ensureFrame();if(activePanel==='settings')renderSettings();}
+  if(o.grade&&typeof o.grade==='object'){const target=has(SEASONS,o.season)?o.season:settings.season;for(const k of ['sat','bright','contrast'])if(Number.isFinite(o.grade[k]))setGrade(target,k,o.grade[k]);ensureFrame();if(activePanel==='settings')renderSettings();}
+  if(typeof o.soundOn==='boolean'){settings.soundOn=o.soundOn;syncSound();}if(typeof o.zen==='boolean')setZen(o.zen);if(typeof o.cardCollapsed==='boolean')setCardCollapsed(o.cardCollapsed);if(typeof o.cardHidden==='boolean')setCardHidden(o.cardHidden);if(typeof o.find==='string'&&scene)scene.highlight={id:o.find,until:scene.time+5};applyWeather();persist();if(activePanel==='weather')renderWeather();return this.state();},
   pause(value){setPausedState(value);return this.state();},
   toggleCard(){setCardHidden(!cardHidden,true);persist();return this.state();},
   state(){return{season:settings.season,weather:settings.weather,night:settings.night,autoWeather:settings.autoWeather,feedMode,soundOn:panelMode?settings.soundOn:sound.active,paused,cardCollapsed:cardFolded,cardHidden,
     // 画质诊断：宿主可据此确认实际渲染分辨率是否被自动降质压低。
-    quality:settings.quality,autoDowngrade:settings.autoDowngrade,videoBedHiRes:settings.videoBedHiRes,perfLevel:perf.level,dpr,canvas:renderer&&renderer.canvas?[renderer.canvas.width,renderer.canvas.height]:null,screen:[innerWidth,innerHeight],devicePixelRatio};}
+    quality:settings.quality,autoDowngrade:settings.autoDowngrade,videoBedHiRes:settings.videoBedHiRes,colorGrading:JSON.parse(JSON.stringify(settings.colorGrading||{})),perfLevel:perf.level,dpr,canvas:renderer&&renderer.canvas?[renderer.canvas.width,renderer.canvas.height]:null,screen:[innerWidth,innerHeight],devicePixelRatio};}
 };
 window.__pondDebug={get scene(){return scene},get simulation(){return simulation},get renderer(){return renderer}};
 // macOS 宿主在别的应用做窗口动画时会短暂收不到 rAF。给它一个时钟读数和一条强制走一帧的路：
