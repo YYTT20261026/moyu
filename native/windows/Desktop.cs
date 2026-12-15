@@ -5,7 +5,10 @@
 //   • from Windows 11 24H2, SHELLDLL_DefView and the WorkerW are both children of Progman, so the wallpaper becomes a
 //     child of Progman itself, placed right under the icons.
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
+using Microsoft.Win32;
 
 namespace BichiPond
 {
@@ -69,10 +72,39 @@ namespace BichiPond
             return new Rectangle(r.Left, r.Top, r.Width, r.Height);
         }
 
-        /// <summary>Repaints the plain desktop wallpaper, so nothing of the pond lingers after the app quits.</summary>
+        /// <summary>Repaints the plain system wallpaper, so nothing of the pond lingers after the app quits.</summary>
         public static void Refresh()
         {
-            if (Host != IntPtr.Zero) Native.RedrawWindow(Host, IntPtr.Zero, IntPtr.Zero, Native.RDW_INVALIDATE | Native.RDW_ERASE | Native.RDW_ALLCHILDREN | Native.RDW_UPDATENOW);
+            // Explorer only redraws the wallpaper layer when the wallpaper itself is applied again. Invalidating
+            // the WorkerW (or Progman) is not enough on Windows 10: the last WebView frame (the page's plain
+            // background colour, with the pond already torn down) stays frozen over the desktop.
+            // Re-applying the current wallpaper file with no SPIF_* flags repaints the desktop without touching
+            // the user's theme, slideshow or registry values.
+            foreach (string file in WallpaperFiles())
+                if (Native.SystemParametersInfo(Native.SPI_SETDESKWALLPAPER, 0, file, 0)) return;
+            // No wallpaper file (solid colour) or the call failed: invalidate the desktop layers instead.
+            uint flags = Native.RDW_INVALIDATE | Native.RDW_ERASE | Native.RDW_ALLCHILDREN | Native.RDW_UPDATENOW;
+            IntPtr progman = Native.FindWindow("Progman", null);
+            foreach (IntPtr h in new[] { Host, progman })
+                if (h != IntPtr.Zero) Native.RedrawWindow(h, IntPtr.Zero, IntPtr.Zero, flags);
+        }
+
+        /// <summary>The picture Windows is showing as the desktop background, most authoritative first.</summary>
+        private static IEnumerable<string> WallpaperFiles()
+        {
+            string current = null;
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop"))
+                    current = key?.GetValue("WallPaper") as string;
+            }
+            catch (Exception) { }
+            bool hasCurrent = !string.IsNullOrEmpty(current) && File.Exists(current);
+            if (hasCurrent) yield return current;
+            if (hasCurrent) yield break;
+            // Slideshows and themes keep the picture on screen as a compiled copy rather than the original file.
+            string transcoded = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Themes\TranscodedWallpaper");
+            if (File.Exists(transcoded)) yield return transcoded;
         }
     }
 }
